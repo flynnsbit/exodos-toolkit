@@ -1,4 +1,4 @@
-# ExoDOS Toolkit — MiSTer Export Automation Plan
+# ExoDOS Toolkit — MiSTer Export Automation Plan (Rev 4)
 
 Workspace: `C:\Projects\ExoDosToolkit\`
 - `ExoDOSConverter\` — converter (this is the project we edit)
@@ -6,78 +6,203 @@ Workspace: `C:\Projects\ExoDosToolkit\`
 - `DOS_Shareware_MyMenu\` — MyMenu DOS front-end (reference; user supplies a versioned release payload at build time)
 - `Top300_updates\` — 300 hand-fixed game bats (reference only — used to derive generic rules; nothing is shipped per-game)
 
+External reference assets on user's drives (NOT in workspace):
+- **`G:\eXoDOS`** — virgin eXoDOS v6 collection. Authoritative source for all per-game metadata.
+  - `xml\all\MS-DOS.xml` (37 MB) — master per-game XML: Title, Notes (description), Developer, Publisher, ReleaseDate, Genre (`Action; Shooter` style, semicolon-separated), Series, MaxPlayers, PlayMode, Source (Commercial/Freeware), Rating, ApplicationPath, ManualPath
+  - `xml\Playlists\*.xml` — 12 curated playlists (eXoDOS 3dfx Games, eXoDOS Games with MT-32, eXoDOS Games with Sound Canvas, eXoDOS Games with Gravis Ultrasound, eXoDOS REEL Magic Games, eXoDOS PCjr Games, eXoDOS Games with CGA Composite, eXoDOS Games with IBM Feature Card, eXoDOS Games with Printer Support, eXoDOS Remote Multiplayer, Installed eXoDOS Games, Quality Freeware)
+  - `Manuals\MS-DOS\<Title>.pdf` — game manuals (already used by converter)
+  - `Images\MS-DOS\` — box art, screenshots, marquees, clear logos
+  - `eXo\eXoDOS\!dos\<dosname>\` — per-game install/run bats and source files
+- `J:\MiSTer Projects\top-300-final\IDE 0-0 BOOT-DOS98.vhd` (100 MB) — original DOS C: drive with **TDL** launcher (legacy; superseded by MyMenu)
+- `J:\MiSTer Projects\top-300-final\IDE 0-1 Top 300 DOS Games.vhd` (22 GB) — original games E: drive (legacy 2-VHD layout; superseded by single-VHD)
+- `J:\MiSTer Projects\top-300-final\cd\` and `floppy\` — companion external media trees
+
 ## Problem statement
 
-ExoDOSConverter today can produce a MiSTer payload, but the resulting VHD step (`ao486vhd.py`) is Linux-only (requires `qemu-img`, `mtools`, `sfdisk`, `fatresize`), and the per-game bats produced by the converter still need significant manual editing before a game "just runs" on real MiSTer ao486 hardware — sound init, CD mounts (`imgset`/`imgtry`), joystick init, MyMenu folder naming, path conventions, `CONFIG.SYS`/`AUTOEXEC.BAT` for the chosen DOS, etc.
+ExoDOSConverter today can produce a MiSTer payload, but:
+1. The VHD step (`ao486vhd.py`) is Linux-only (requires `qemu-img`, `mtools`, `sfdisk`, `fatresize`).
+2. The per-game bats produced still need significant manual editing before a game "just runs" on real MiSTer ao486 hardware — sound init, CD/floppy/bootdisk mounts via `imgset`/`imgtry`, joystick init, MyMenu folder naming, path conventions, CONFIG.SYS/AUTOEXEC.BAT for the chosen DOS, drive-letter rewrites, etc.
+3. Game-folder naming on the original Top 300 image was 8.3 (TDL constraint). Going forward we use **MyMenu + LFN**, so directories on the VHD are the eXoDOS title.
+4. The original Top 300 used a 2-VHD layout (DOS on C:, games on E:). Going forward, **one single VHD** holds DOS + games together.
+5. The MiSTer flow today **ignores most eXoDOS metadata** — no genre folders, no per-game README/description shown by MyMenu's preview, no use of Series/Source/MaxPlayers/PlayMode. The metadata is parsed (`MetadataHandler.parseXmlMetadata` already produces `DosGame(dosname, metadataname, name, genres, publisher, developer, year, frontPic, manual, desc)`) but only used for `gamelist.xml` on other targets.
 
-The user has hand-fixed ~300 games (Top300_updates repo) to learn the patterns. We want to encode those patterns as **generic rules** so any game exported from the eXoDOS v6 collection comes out runnable without per-game intervention.
+The user has hand-fixed ~300 games (Top300_updates repo) to learn the patterns. **In addition**, an earlier wave of fixes was baked directly into the original BOOT-DOS98 + games VHDs and was never source-controlled — those fixes must be extracted from the mounted VHDs and folded into the same rules engine. We want to encode the union of those patterns as **generic rules** so any game exported from the eXoDOS v6 collection comes out runnable without per-game intervention.
 
 ## Goal (this plan, MiSTer only)
 
-Produce a single, repeatable, cross-platform build flow such that:
+A single, repeatable, cross-platform build flow such that:
 
-1. User points ExoDOSConverter at an installed eXoDOS v6 collection.
-2. User selects games (single, or a multi-game pack) and a target = MiSTer.
+1. User points ExoDOSConverter at the installed eXoDOS v6 collection at `G:\eXoDOS` (or wherever).
+2. User selects games (single, or a multi-game pack) and target = MiSTer.
 3. The converter:
-   - generates per-game bats with all sound/CD/floppy/joystick/path conventions baked in (rules-based, generalized from Top300),
-   - stages a complete C:\ tree (DOS system files via dosforge boot mode + MyMenu front-end payload supplied by the user + GAMES tree),
-   - shells out to `dosforge create` to produce a bootable VHD that contains everything the VHD needs,
-   - leaves CD, **floppy**, and bootdisk files in sibling `cd/`, `floppy/`, `bootdisk/` companion folders next to the VHD (NOT inside the VHD — MiSTer's `imgset`/`imgtry` helpers reference them externally; **both `imgset ide10/ide11` (CDs) and `imgset fdd0/fdd1` (floppies) work the same way**; a game can ship with CDs and floppies side-by-side).
+   - generates per-game bats with all sound/CD/floppy/bootdisk/joystick/path/drive-letter conventions baked in (rules-based, generalised from Top300_updates **and** the original BOOT-DOS98 / games VHDs),
+   - stages a complete single C:\ tree (DOS system files via dosforge boot mode + MyMenu front-end payload supplied by the user + GAMES tree organised by genre with **LFN directory names** = eXoDOS title),
+   - **uses eXoDOS metadata for every label, description, folder name, and supporting file** — genre folders, per-game `README.ANS`, MyMenu entry titles, are all derived from `MS-DOS.xml` Notes/Genre/Title/Developer/Publisher/Year fields. No invented labels, no hand-curated lists.
+   - shells out to `dosforge create` to produce **one bootable VHD** that contains DOS + MyMenu + GAMES on a single FAT volume,
+   - leaves CD, **floppy**, and bootdisk files in sibling `cd/`, `floppy/`, `bootdisk/` companion folders next to the VHD (NOT inside the VHD — MiSTer's `imgset`/`imgtry` helpers reference them externally; `imgset ide10/ide11` (CDs), `imgset fdd0/fdd1` (floppies), `imgset ide00`/`imgset ide01` (bootdisks) all work the same way; a game can ship with any combination side-by-side).
 4. The resulting `ao486/<packname>/` folder is drop-in for MiSTer's ao486 core.
 
-Native PC + PicoGUS + PicoIDE is **out of scope for this plan** (follow-up plan after MiSTer is solid). The work in this plan should leave a clean seam for the Native PC backend to slot into later (e.g. helper-name abstraction for `imgset` vs PicoIDE equivalent).
+Native PC + PicoGUS + PicoIDE is **out of scope for this plan** (follow-up plan after MiSTer is solid). The work should leave a clean seam for the Native PC backend to slot into later (helper-name abstraction for `imgset` vs PicoIDE equivalent).
+
+## Architectural decisions
+
+These are decisions for this revision; treat as load-bearing for all phases below.
+
+1. **Metadata-first rule (NEW).** Anywhere the toolkit needs a human-readable string, folder name, description, sort key, or supporting file, it pulls from eXoDOS metadata first. Specifically:
+   - **Display labels** (MyMenu entry name, README header, gamelist) come from `<Title>` (or `<SortTitle>` for ordering when present).
+   - **Path components** (game folder name on VHD, genre folder name) use a sanitised form of `<Title>` and `<Genre>` via a single `sanitisePathComponent()` helper that:
+     - strips/transliterates characters illegal on FAT/Windows (`<>:"/\|?*`, control chars, trailing dots/spaces),
+     - transliterates common Unicode punctuation to ASCII (smart quotes → `'`, em-dash → `-`, ellipsis → `...`, accented Latin → unaccented),
+     - enforces a max component length (e.g. 64 chars),
+     - rejects Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`) and appends a suffix,
+     - case-folds for collision detection (FAT is case-insensitive),
+     - **falls back to `dosname` (the 8.3 eXoDOS shortname, always present in `ApplicationPath`)** when the sanitised title is empty, colliding, or invalid. This fallback is a technical identity, not invented metadata.
+   - Per-game `README.ANS` — generated from `<Notes>` + `<Developer>` + `<Publisher>` + `<ReleaseDate>` + `<Genre>` + `<Series>` + `<MaxPlayers>` + `<PlayMode>`. Rendered as 80-column CP437 text. **README.ANS placement is a hard A9 deliverable** — inline vs centralised will be decided by spike, not assumed.
+   - Per-game manual lookup uses `<ManualPath>` (already done).
+   - **Hardware hints from playlists** for the bat-rewrite rules engine — but **only as a fill-in**, never as an override of the source dosbox config. Precedence (highest → lowest):
+     1. Per-game CSV override (`data/mister/overrides.csv`),
+     2. Source eXoDOS dosbox bat / `config -set "mididevice=..."` line,
+     3. eXoDOS Playlist membership, using sound-priority order: `MT-32 > Sound Canvas > Gravis Ultrasound > SB/AdLib (implicit default)` — chosen for fidelity (MT-32 is highest-quality and rare; SC GM is broad; GUS is specialised; SB is universal default and needs no special init),
+     4. Hard default (`SB` / no init).
+   - Video-platform playlists (`3dfx`, `PCjr`, `CGA Composite`, `REEL Magic`, `IBM Feature Card`) are recorded as **flags** on the game (informational + gating future Native PC compatibility), not as bat-rewrite triggers.
+   - **Metadata validation report (NEW).** A precheck phase produces a per-pack report bucketed:
+     - BUILD-BLOCKING: missing `<ApplicationPath>`, missing/missing-on-disk source folder, duplicate `<Title>`+`<dosname>` collision → skip game and report.
+     - PATH-WARNING: invalid/empty `<Title>` → fall back to `dosname`, report.
+     - FEATURE-WARNING: empty `<Notes>` (no README.ANS), missing `<Manual>`, unmapped `<Genre>` → omit feature, report.
+     - AMBIGUOUS-HARDWARE: multiple sound-playlist memberships → resolved by precedence above, reported.
+   - **No invented metadata.** Where eXoDOS metadata is missing, the toolkit either falls back to a deterministic technical identifier (e.g. `dosname`) or omits the feature; it never fabricates a user-facing value.
+2. **Genre subfolders default = TENTATIVE pending Phase A spike (NEW WARNING).** The plan *target* is genre-folder layout ON by default, but this is **gated on three Phase A blockers**:
+   - **A9 MyMenu spike** must confirm MyMenu's `DOAUTOSELECT` + `DOINFOPOPUP` work correctly with a two-level path (`GAMES\<Genre>\<Title>\AUTORUN.BAT` and a sibling `GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT`). If MyMenu cannot navigate two-level menus, fall back to flat layout for v1.
+   - **A7 genre distribution analysis** must show no extreme skew (e.g. >50% of games landing in `Action`). If the first-genre rule produces a long tail of near-empty buckets or one massive bucket, either change to a multi-folder placement (game appears under each of its genres via shortcuts/copies) or keep flat layout for v1.
+   - **A9 README placement spike** must confirm whether MyMenu finds inline `README.ANS` inside a nested subfolder, OR whether MyMenu requires a centralised file scheme (Top300 used `GAMEANSI\readme (N).ans`, likely for a reason — find the reason in A9 before deciding).
+   The plan *commits* to a metadata-driven layout; the exact shape is finalised at the Checkpoint A review based on the spike results.
+3. **Single VHD.** One VHD, one FAT volume. Layout:
+   - `C:\` (root): `AUTOEXEC.BAT`, `FDCONFIG.SYS` (or `CONFIG.SYS` per DOS chosen), `COMMAND.COM`-equivalent
+   - `C:\FDOS\` or `C:\DOS\` (per DOS chosen by dosforge `--boot-mode`)
+   - `C:\UTILS\` — MiSTer helper utilities: `IMGTRY.BAT`, `IMGRESET.BAT`, `JCHOICE.EXE`, `MT32-PI.EXE`, `MPUCTL.EXE`, `BLACKOUT\`, `4DOS\`, `DOSLFNM.COM`, etc. (sourced from user-supplied MyMenu payload + `Top300_updates/utils/` reference)
+   - `C:\MYMENU\` — MyMenu binaries (`MYMENU.EXE`, `MYMENU.INI`, etc.)
+   - `C:\GAMES\<Genre>\<Title>\` — one folder per game (with genre subfolders); each contains the game's files **and** the generated `README.ANS` so MyMenu's `DOINFOPOPUP=T` preview shows it.
+   - `C:\GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT` — MyMenu entry per game, mirroring the genre layout (exact MyMenu convention verified in Phase A).
+4. **LFN on by default.** `DOSLFNM.COM` loaded INSTALLHIGH in CONFIG.SYS so MyMenu and the generated bats can navigate full-name folders.
+5. **High-memory loading discipline.** Every DOS template uses `DOS=HIGH,UMB`, `DOSDATA=UMB`, `DEVICEHIGH=` for drivers, `INSTALLHIGH=` for installables, and `LOADHIGH` (`LH`) for any TSR launched from AUTOEXEC.BAT or per-game bats. Conventional memory is the precious resource.
+6. **TDL is dead.** The original BOOT-DOS98 VHD shipped TDL (Total DOS Launcher with `HANDLERS.INI`, `TDLEXEC.BAT`, `LOADING.SYS`, etc.). We do **not** replicate TDL. MyMenu is the only launcher. TDL artefacts found while inventorying the original VHD are recorded for context but not migrated.
+7. **External media unchanged.** CDs/floppies/bootdisks remain external next to the VHD in `cd/`, `floppy/`, `bootdisk/` companions and mount via `imgset`/`imgtry`. They do NOT count toward VHD size budget.
+8. **DOS version auto-rule (TIGHTENED).** Default `msdos622` (or `freedos` if that's what the user-supplied dosassets contain); promote to `pcdos71` (FAT32) when ANY of the following thresholds are exceeded:
+   - staged C:\ payload size > ~1.9 GiB, OR
+   - estimated FAT16 root-directory entries > ~480 (LFN consumes ~1 slot per 13 chars + 1 for the 8.3 alias, and we cap root at 512 with safety margin), OR
+   - any single directory > ~4000 entries (FAT16 performance cliff), OR
+   - total path length anywhere > 64 chars from `C:\`.
+   User can override per-pack. CDs/floppies/bootdisks do NOT count toward this budget.
+9. **Drive letters in bats.** Original Top 300 used `E:` for games; bat-rewrite normalises `e:` / `E:\GAMES\…` → `c:` / `C:\GAMES\…` (or drops the line if redundant, since the AUTORUN executes on C: already). CD/floppy drive letters (typically `d:`, `f:`, `g:`, `a:`) are untouched — those are dynamic mount targets, not partition letters.
 
 ## Approach (phased)
 
-### Phase A — Analysis & baseline
-- Inventory the existing MiSTer flow end-to-end (`ExoConverter` → `GameGenerator.__postConversionForMister__` → `mister.batsAndMounts` → `exoconverter.__postConversion__` → `mymenupacker` → `ao486vhd.Ao486VhdBuilder`).
-- Catalog every Linux-only or OS-coupled call (path separators, mtools/sfdisk/fatresize, hardcoded `/home/shawn/...`, subprocess assumptions).
-- Catalog every hardcoded per-game artifact (`mister.removeUnusedCds` dict, `mister.handleRunBat` dict, `lists.gamesWithRunBatHandling`).
-- Reverse-engineer Top300_updates: enumerate distinct patterns in `games/**/AUTORUN.BAT` and `games/**/RUN.BAT`. Bucket them into rule categories (single-CD games, multi-CD games, **single-floppy games, multi-floppy games, CD+floppy games, bootdisk games**, MyMenu-folder-named games, joystick-init games, sound-init-from-menu games, etc.). Output: a written rules spec stored in `ExoDOSConverter/AUTOMATION_RULES.md` (in-repo so it ships with the code).
-- **Checkpoint A**: present the rules spec to the user before any code changes. User must validate it captures all the manual-fix patterns they recall encoding by hand.
+### Phase A — Analysis & baseline (REORDERED: blocking spikes first)
+
+The order of A1-A10 below reflects dependency: spikes that gate later design decisions run first. A9 (MyMenu layout) and A7 (genre distribution) and A8 (README.ANS spec) are upstream blockers for the rest of the plan.
+
+- **A9 (BLOCKER, runs first). MyMenu layout spike.** Build the smallest possible hand-crafted test trees (no toolkit needed, just hand-edited directories) and stage them onto a small dosforge VHD or the user's existing MiSTer to determine, empirically:
+  - Does MyMenu `DOAUTOSELECT=T` navigate `GAMES\<Title>\AUTORUN.BAT` (flat)? ✓ known yes from Top300.
+  - Does MyMenu navigate `GAMES\<Genre>\<Title>\AUTORUN.BAT` (one-level genre)?
+  - Does MyMenu navigate sibling `GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT` AND not show `MYMENU` itself as a visible game/genre?
+  - Does `DOINFOPOPUP=T` find `README.ANS` inline in the same folder as `AUTORUN.BAT`?
+  - If inline doesn't work: what naming/path/registration does MyMenu require? (Read `DOS_Shareware_MyMenu\` source / docs, search for `DOINFOPOPUP` and `ANS` / `INFO` handling.) Why did Top300 use `GAMEANSI\readme (N).ans` with numbered files?
+  - Output: a short `MYMENU_LAYOUT_FINDINGS.md` deliverable with the chosen canonical layout (flat vs one-level genre vs alternative) and the chosen README.ANS placement (inline vs centralised vs registered-via-INI). This locks the layout for the rest of the plan.
+
+- **A7 (BLOCKER). eXoDOS metadata + genre distribution analysis.** Stream `G:\eXoDOS\xml\all\MS-DOS.xml` (37 MB) and produce:
+  - distribution of `<Genre>` values across all games and the **simulated final folder distribution** after `genre_mapping.mapGenres` (first-genre canonicalisation). Report top-10 buckets with counts and percentages, and the unmapped-genre list.
+  - distribution of `<Source>` values (Commercial/Freeware/Shareware/…),
+  - distribution of `<MaxPlayers>` and `<PlayMode>` (informs README.ANS layout),
+  - membership of each game in each `xml\Playlists\*.xml` (informs the hardware-hint precedence in Architectural Decision #1),
+  - **metadata validation report** per Architectural Decision #1 (build-blocking / path-warning / feature-warning / ambiguous-hardware buckets) across the entire collection. Acceptance criterion for "genre folders ON by default": no bucket >50% of games AND <5% unmapped genres. If criterion fails, fall back to flat (or document a multi-folder-placement strategy).
+
+- **A8 (BLOCKER, depends on A7 + A9). README.ANS specification.** Define the 80-column CP437 layout: header (Title, Year, Genre badge), block of Developer/Publisher/Players/Mode, separator, body (Notes wrapped to 78 cols, hard-capped to N lines that fit MyMenu preview — N determined by A9 spike), footer (Series + Source). Pick a colour scheme (ANSI 16-colour, safe on MyMenu's preview). **Sanitisation policy (NEW from critique):**
+  - Strip ALL ASCII control characters except `\t`, `\r`, `\n` (no `ESC`, no `BEL`, etc.) — metadata must not be able to inject terminal escape sequences.
+  - Transliterate common Unicode punctuation to ASCII (smart quotes, em/en-dash, ellipsis, accented Latin) BEFORE CP437 encoding.
+  - CP437-encode with `errors='replace'` (substitute `?` for un-mappable chars) AND log per-game which chars were replaced.
+  - Normalise whitespace (collapse multiple spaces, strip trailing whitespace per line).
+  - Truncate body to a deterministic max length (e.g. 80×N where N comes from A9), with a `[…]` marker if truncated.
+  - Output is deterministic — same metadata always produces byte-identical README.ANS.
+  - Produce sample renders for 4 games covering: short Notes, long Notes (>2 KB), Notes with smart quotes/em-dashes, empty Notes. Save to `session-state/files/`.
+
+- **A1.** Inventory the existing MiSTer flow end-to-end (`ExoConverter` → `GameGenerator.__postConversionForMister__` → `mister.batsAndMounts` → `exoconverter.__postConversion__` → `mymenupacker` → `ao486vhd.Ao486VhdBuilder`).
+- **A2.** Catalog every Linux-only or OS-coupled call (path separators, mtools/sfdisk/fatresize, hardcoded `/home/shawn/...`, subprocess assumptions, dual-partition `sfdisk` script in `ao486vhd.py`).
+- **A3.** Catalog every hardcoded per-game artifact (`mister.removeUnusedCds` dict, `mister.handleRunBat` dict, `lists.gamesWithRunBatHandling`, `commandhandler.py:94` Carmaged exception, `gamegenerator.py:126` SWTieCD special-case).
+- **A4. Reverse-engineer Top300_updates** — enumerate distinct patterns in `games/**/AUTORUN.BAT` and `games/**/RUN.BAT`. Bucket them into rule categories (no-CD, single-CD, multi-CD, single-floppy, multi-floppy, CD+floppy, bootdisk, menu-driven sound selection, joystick init, jchoice prompts, custom helper bats per game, sysctl/L1-L2 cache toggles, subst for floppy emulation, etc.). Source is the dump at `session-state/files/autorun_dump.txt` (2180 lines, 286 games).
+- **A5. Inventory the original BOOT-DOS98 VHD** at `J:\MiSTer Projects\top-300-final\IDE 0-0 BOOT-DOS98.vhd` (mount read-only via PowerShell `Mount-DiskImage`). Extract and document:
+  - `CONFIG.SYS` / `AUTOEXEC.BAT` (TDL-era — for HIGH-loading patterns, driver loadorder, memory manager choice)
+  - `\UTILS\` and helper bats (`IMGTRY.BAT`, `IMGRESET.BAT`, etc.) — the canonical helpers we redistribute on the new single VHD
+  - `LAUNCH.BAT`, `MENU.BAT`, `TDLEXEC.BAT` and TDL config (`HANDLERS.INI`, `TDL.INI`, etc.) — recorded for context, not migrated
+  - `\sysctl\`, `\mt32-pi\`, `\mpuctl\`, `\mister?.sys` files — driver/sound-init artefacts
+- **A6. Inventory the original games VHD** at `J:\MiSTer Projects\top-300-final\IDE 0-1 Top 300 DOS Games.vhd`. **Two-pass approach (NEW from critique):**
+  1. **Automated broad pass** — walk all game directories on the VHD, build a manifest (path, size, sha256) for `AUTORUN.BAT`, `RUN.BAT`, `*.CFG`, `*.INI`, and helper `.BAT`s, then diff against the same manifest of `Top300_updates/games/`. Output: a delta report of every file that differs between the original VHD and Top300_updates.
+  2. **Stratified manual review** of the deltas — covering at minimum: largest game, multi-CD, multi-floppy, bootdisk, PCjr/CGA, 3dfx, GUS, games with custom utility bats, games entirely absent from `Top300_updates`, and the 5 largest individual diffs by size. Log findings to `AUTOMATION_RULES.md` Appendix.
+- **A10.** Synthesise A1+A2+A3+A4+A5+A6+A7+A8+A9 into `ExoDOSConverter/AUTOMATION_RULES.md` (in-repo so it ships with the code). Each rule has: trigger condition, input example, output example, citation back to source file.
+- **Checkpoint A**: present the rules spec to the user before any code changes. User must validate (a) the rules cover all the manual-fix patterns they recall encoding by hand across Top300_updates AND original VHD; (b) the metadata-driven layout choices match their expectations; (c) the chosen MyMenu layout from A9 is acceptable; (d) the genre folder distribution from A7 is acceptable (or flat layout is chosen for v1).
 
 ### Phase B — Portability cleanups (do not break existing Linux flow)
-- Remove hardcoded user paths (`/home/shawn/exodos-build`) and replace with documented env vars / config keys.
-- Audit all `os.path.join`/`ntpath`/`localOSPath` usage; verify Windows + Linux behave identically when generating DOS-style bats (CRLF + backslash inside generated content, OS-native separators on filesystem ops).
-- Audit subprocess usage: nothing should fail on Windows just because a *nix-only tool is missing on a code path that isn't being run.
-- Audit file open() calls for explicit `encoding=` + newline mode where DOS files are produced (cp437/latin-1, `newline='\r\n'`).
-- Address known smells (typos like `setupBat.write('gotto :END\n')` in `mister.createSetupBat`; only when on the path we're touching — no unrelated bug-fixes).
-- Add a `check-deps` style precheck to the converter UI/TUI for the MiSTer flow that reports missing external tools clearly (dosforge binary path, etc.) before starting.
+- **B1.** Remove hardcoded user paths (`/home/shawn/exodos-build`) and replace with documented env vars / config keys.
+- **B2.** Audit all `os.path.join`/`ntpath`/`localOSPath` usage; verify Windows + Linux behave identically when generating DOS-style bats (CRLF + backslash inside generated content, OS-native separators on filesystem ops).
+- **B3.** Audit subprocess usage: nothing should fail on Windows just because a *nix-only tool is missing on a code path that isn't being run.
+- **B4.** Audit file `open()` calls for explicit `encoding=` + newline mode where DOS files are produced (cp437/latin-1, `newline='\r\n'`).
+- **B5.** Address known smells (typos like `setupBat.write('gotto :END\n')` in `mister.createSetupBat`) only when on the path we're touching — no unrelated bug-fixes.
+- **B6.** Add a `check-deps` style precheck to the converter UI/TUI for the MiSTer flow that reports missing external tools clearly (dosforge binary path, MyMenu payload path, eXoDOS metadata XML present, etc.) before starting.
 
-### Phase C — Replace `ao486vhd.py` builder with a `dosforge`-driven builder
-- New module `ExoDOSConverter/dosforgevhd.py` (Linux + Windows). Old `ao486vhd.py` retained as fallback / deprecated, hidden behind a config flag for one release while we validate.
-- Config additions in `conf/conf-exo.conf`:
-  - `misterDosforgeExecutable` — absolute path to `dosforge` binary (file picker in GUI). Default: try `PATH`, then `../dosforge/dist/dosforge/dosforge.exe` (Windows) or `../dosforge/dosforge` (Linux).
+### Phase C — Replace `ao486vhd.py` with single-VHD `dosforge`-driven builder
+- **C1.** New module `ExoDOSConverter/dosforgevhd.py` (Linux + Windows). Old `ao486vhd.py` retained as deprecated fallback behind a config flag for one release while we validate the replacement.
+- **C2.** Config additions in `conf/conf-exo.conf`:
+  - `misterDosforgeExecutable` — absolute path to `dosforge` binary. Default: try `PATH`, then `../dosforge/dist/dosforge/dosforge.exe` (Windows) or `../dosforge/dosforge` (Linux).
   - `misterMyMenuPayload` — absolute path to a folder containing a user-supplied MyMenu release tree (or .zip). Required for MiSTer builds.
-  - `misterDosVersion` — enum: `auto` (default), `msdos622`, `msdos71`, `pcdos71`, `freedos`. `auto` rule: `msdos622` unless staged C:\ payload exceeds FAT16 capacity (~1.9 GiB), in which case promote to `pcdos71` (FAT32). **CDs, floppies, and bootdisks all stay external in `cd/`, `floppy/`, `bootdisk/` and do NOT count toward this size budget.**
-  - `misterPackName` — required for multi-game packs; auto-derived from sole game for single-game runs (existing behavior).
-- `DosforgeVhdBuilder` responsibilities:
-  1. Stage C:\ tree in a temp directory: `GAMES/<DOSNAME>/...`, `MYMENU/...`, `AUTOEXEC.BAT`, `CONFIG.SYS` (templated per DOS version), `AUTORUN_EDC.BAT`.
-  2. Compute payload size and pick FAT16 vs FAT32; size VHD with margin.
+  - `misterDosVersion` — enum: `auto` (default), `msdos622`, `msdos71`, `pcdos71`, `freedos`. Auto = `msdos622` unless staged C:\ payload exceeds ~1.9 GiB → promote to `pcdos71` (FAT32). CDs/floppies/bootdisks do NOT count toward this budget.
+  - `misterPackName` — required for multi-game packs; auto-derived from sole game for single-game runs.
+  - `misterUseLfnDirs` — bool, default `True`. When True, on-VHD game folders use the LFN sanitised title; when False (escape hatch), fall back to existing 8.3 short names.
+  - `misterUseGenreSubFolders` — bool, default `True`. Mirrors the existing `useGenreSubFolders` option for other targets.
+  - `misterGenerateReadmeAns` — bool, default `True`. Generates `README.ANS` per game from eXoDOS metadata.
+- **C3. `DosforgeVhdBuilder` responsibilities** (single-VHD):
+  1. Stage one C:\ tree in a temp directory:
+     - `GAMES\<Genre>\<Title>\…` per game (genre folder skipped when `misterUseGenreSubFolders=False`)
+     - `GAMES\<Genre>\<Title>\README.ANS` (skipped when `misterGenerateReadmeAns=False`)
+     - `GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT`
+     - `MYMENU\…`, `UTILS\…` from user-supplied MyMenu payload + canonical helpers
+     - `AUTOEXEC.BAT`, `FDCONFIG.SYS`/`CONFIG.SYS` from Phase D templates
+  2. Compute payload size **AND** estimated FAT16 root-dir entries + max-per-dir entries + max path length, and pick FAT16 vs FAT32 by ANY exceeded threshold (see Architectural Decision #8). Log the deciding metric to the build report.
   3. Shell out to `dosforge create --media-type vhd --format <fat16|fat32> --size <N>M --boot-mode <mode> --boot-assets-path <path> --custom-payload-path <tempC> --path <out>.vhd --dos-install-profile full`.
   4. Verify build, log free space, leave `cd/`/`floppy/`/`bootdisk/` next to VHD (already done by `__prepareExternalMediaForBuild__`).
-- DOS-system-files staging:
-  - Bundle a `data/mister/dosassets/` tree in ExoDOSConverter with placeholder + readme telling the user where to drop boot images (matches the dosforge dosassets layout). Document this in README.
-  - For `msdos622` `full` profile, dosforge stages `\DOS` utilities automatically — we rely on that.
-- **Checkpoint C**: build a single-game test pack on both Windows and Linux. Both must produce byte-similar VHDs and identical companion folder layout.
+- **C4. DOS-system-files staging** — bundle a `data/mister/dosassets/` tree in ExoDOSConverter with placeholder + README telling the user where to drop boot images (matches the dosforge dosassets layout). Document in README.
+- **Checkpoint C**: build a single-game test pack on both Windows and Linux. Both must produce a single VHD with DOS + MyMenu + GAMES (genre-foldered), identical companion folder layout, and identical relevant bat + README.ANS contents.
 
-### Phase D — Generic bat-rewrite rules (the "no hardcoding" automation)
-- New module `ExoDOSConverter/misterbatrules.py` containing the generalized rules derived in Phase A. Rules consume the dosbox-source bats + collection metadata + selected DOS version + presence of CDs/**floppies/bootdisks** (detected by walking the source game folder and parsing `imgmount`/`mount`/`boot` lines in the source dosbox bats), and emit:
-  - `GAMES/<DOSNAME>/AUTORUN.BAT` (or per-game launcher under `GAMES/MYMENU/<Pretty Name>/AUTORUN.BAT` if MyMenu-style addressing is configured)
-  - sound init invocation via `MOUNT\SETSOUND` / `SBSET` / `mt32-pi` helpers as appropriate to the source `config sound`/`mididevice` line
-  - **media mounts using the standard MiSTer helpers — `imgset ide10`/`ide11` (CDs), `imgset fdd0`/`fdd1` (floppies), `imgset ide00` (bootdisk), and `imgtry` for multi-source/multi-disk fallback chains** — helper names are abstracted via a small constants module so the Native PC backend can swap to PicoIDE equivalents later. A single game can have any combination of CD + floppy + bootdisk and all three companion folders are populated alongside the VHD.
-  - joystick init (`@jchoice` equivalent) if a `keyb2joypad` mapping or a known joystick-using game profile is present
-  - `CONFIG.SYS` and `AUTOEXEC.BAT` content selected from a few templates keyed on `<DOS version, has-himem, has-emm386, has-cdrom-driver>` — NOT per-game
-- Replace the hardcoded `mister.removeUnusedCds` dict and `mister.handleRunBat` dict with a **single data-driven overrides file** `ExoDOSConverter/data/mister/overrides.csv` that the rules engine consults for the small minority of edge cases that genuinely cannot be generalized. CSV row = `dosname,override_type,payload`. New per-game corner cases get added by editing CSV, not Python.
-- Remove `lists.gamesWithRunBatHandling` and route those games through the same rules + overrides.csv path.
-- **Checkpoint D**: build a 10-game test pack of titles you remember hand-fixing in Top300, diff the produced bats against your hand-fixed bats. Iterate the rules until the diff is empty (or the only diffs are improvements).
+### Phase D — Generic bat-rewrite rules + DOS templates + README.ANS generator (the "no hardcoding" automation)
+- **D1.** New module `ExoDOSConverter/misterbatrules.py` containing the generalised rules from Phase A. Rules consume the dosbox-source bats + collection metadata + selected DOS version + LFN flag + presence of CDs/floppies/bootdisks + Playlist membership (for hardware hints), and emit:
+  - `GAMES\<Genre>\<Title>\AUTORUN.BAT` (LFN folder) **and** `GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT` (MyMenu entry) — both forms or one form depending on MyMenu layout convention validated in Phase A.
+  - Media mounts using the standard MiSTer helpers — `imgset ide10`/`ide11` (CDs), `imgset fdd0`/`fdd1` (floppies), `imgset ide00`/`ide01` (bootdisk), and `imgtry` for multi-source/multi-disk fallback chains. Helper names abstracted via a small constants module so Native PC backend can swap to PicoIDE equivalents later.
+  - Sound init translated to MiSTer helpers — primary source is the source dosbox `config -set "mididevice=..."` lines; secondary source is eXoDOS Playlist membership (`eXoDOS Games with MT-32.xml` → emit `mt32-pi -m -v` even if source bat is ambiguous, `eXoDOS Games with Sound Canvas.xml` → `mt32-pi -g -v`, `eXoDOS Games with Gravis Ultrasound.xml` → GUS-specific init, etc.).
+  - Joystick init (`@jchoice` / `JCHOICE.EXE`) injected **only when** the source dosbox bat or Top300-derived pattern explicitly calls for it OR a per-game CSV override requests it. Metadata (`<MaxPlayers>`, genre) is treated as a soft review hint only, surfaced in the metadata-validation report, never auto-injected — to protect conventional memory and avoid spurious prompts.
+  - Drive-letter normalisation: rewrite `e:` / `E:\GAMES\…` → `c:` / `C:\GAMES\…` (or drop redundant explicit drive switches since AUTORUN runs on C:). Leave CD-mount letters (`d:`, `f:`, `g:`) alone — those are dynamic targets of `imgset`.
+  - `CD` (chdir) targets rewritten to LFN folder names (with genre prefix) when `misterUseLfnDirs=True`.
+- **D2. CONFIG.SYS + AUTOEXEC.BAT templates** in `data/mister/templates/`. Templates keyed on `<DOS version, FAT type, has-himem, has-emm386, has-cdrom-driver, has-lfn>`. All templates:
+  - Set `DOS=HIGH,UMB` + `DOSDATA=UMB`.
+  - Use `DEVICEHIGH=` for `HIMEMX.EXE`/`JEMM386.EXE`/`XCDROM.SYS`/`NANSI.SYS`.
+  - Use `INSTALLHIGH=` for `DOSLFNM.COM`/`LBACACHE.COM`.
+  - Use `LH` / `LOADHIGH` for any AUTOEXEC.BAT TSR (`CTMOUSE`, etc.).
+  - **Always load `DOSLFNM.COM`** so LFN game folders resolve. Disabling LFN (`misterUseLfnDirs=False`) skips this line.
+  - Include sound env (`SET BLASTER=A220 I5 D1 T4`, `SET MIDI=…`).
+- **D3. README.ANS generator** — new module `ExoDOSConverter/mistereadmeans.py`. Pure-stdlib (no new deps). For each game, takes the `DosGame` metadata + Playlist membership + Series field, renders an 80-col CP437 ANSI document per the spec from A8, writes it as `README.ANS` into the staged `GAMES\<Genre>\<Title>\` folder with CP437 encoding and CRLF line endings. Skipped when `misterGenerateReadmeAns=False`. Logs a warning and skips per-game when `<Notes>` is empty.
+- **D4. Genre folder integration.** Thread `genreSubFolder` through `gamegenerator.GameGenerator.__postConversionForMister__` so it consults `MetadataHandler.buildGenre()` (already present, already exercised on other targets) and uses the result as the parent folder under `GAMES\`. The `data/fixGenres-eXoDOS.csv` override file already exists for the data-driven genre-correction path.
+- **D5.** Replace the hardcoded `mister.removeUnusedCds` dict and `mister.handleRunBat` dict with a **single data-driven overrides file** `ExoDOSConverter/data/mister/overrides.csv` consulted for the small minority of edge cases that genuinely cannot be generalised. CSV row = `dosname,override_type,payload`. New per-game corner cases are added by editing CSV, not Python.
+- **D6.** Remove `lists.gamesWithRunBatHandling` and route those games through the same rules + overrides.csv path. Migrate `commandhandler.py:94` Carmaged exception and `gamegenerator.py:126` SWTieCD case to overrides.csv too.
+- **D7. MyMenu entry generation** — emit one `GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT` per game per the convention validated in Phase A. The AUTORUN.BAT does the path setup (`CD\GAMES\<Genre>\<Title>`), optional `imgset`/`imgtry` for CDs/floppies, then `call run`.
+- **Checkpoint D**: build a 10-game test pack of titles you remember hand-fixing in Top300 — including at least one game from each of `MT-32`, `Sound Canvas`, `Gravis Ultrasound`, `3dfx`, and `PCjr` playlists to exercise the Playlist→hardware-hint rule. Diff produced bats + README.ANS against your hand-fixed bats and against the eXoDOS Notes field. Iterate the rules until the diff is empty (or the only diffs are improvements).
 
 ### Phase E — Validation packs + docs
-- Build pack 1: 5–10 small DOS games (FAT16, MS-DOS 6.22), **including at least one floppy-only game and one bootdisk game** to exercise the non-CD media paths.
-- Build pack 2: 10–20 mid-size games with CDs (forces FAT32 PC-DOS 7.1), **including at least one game that needs CD + floppy together** to confirm both companion folders co-populate correctly and the generated bat issues both `imgset ide10` and `imgset fdd0` lines.
-- Run each on a MiSTer (or document the exact files for you to test).
-- Diff produced output against the curated Top300_updates equivalents; close the gap.
-- Update `README.md`, `CODEBASE_REFERENCE.md`, add `AUTOMATION_RULES.md`, add `MISTER_BUILD_GUIDE.md` (user-facing).
+- **E0. Golden pack (NEW from critique).** Before E1, build a 3-game micro-pack to debug layout/README/LFN/encoding **in isolation** from bat-rule complexity:
+  - one trivially simple no-media game (e.g. Commander Keen),
+  - one game with a long-title + non-ASCII characters (e.g. one with accented publisher/title) to exercise sanitisation,
+  - one game with very long `<Notes>` (>2 KB) to exercise README.ANS truncation.
+  Validate on real hardware (or document for user) that genre folders navigate in MyMenu, README.ANS previews cleanly, LFN folder names render, and no encoding artefacts appear.
+- **E1. Pack 1**: 5–10 small DOS games (FAT16, MS-DOS 6.22), including at least one floppy-only game and one bootdisk game to exercise the non-CD media paths. Validate LFN+genre folder names render correctly in MyMenu, `CD\GAMES\<Genre>\<LFN Title>` works, and README.ANS displays cleanly in MyMenu preview.
+- **E2. Pack 2**: 10–20 mid-size games with CDs (forces FAT32 PC-DOS 7.1), including at least one game that needs CD + floppy together. Confirm both companion folders co-populate and the generated bat issues both `imgset ide10` and `imgset fdd0` lines. Confirm high-memory loading by checking `MEM /C` output captured to log on first boot.
+- **E3.** Run each on a MiSTer (or document the exact files for the user to test). Diff produced output against the curated Top300_updates equivalents AND against the deltas found in A6 (original-VHD baked fixes).
+- **E4.** Update `README.md`, `CODEBASE_REFERENCE.md`, add `AUTOMATION_RULES.md`, add `MISTER_BUILD_GUIDE.md` (user-facing). User-facing guide covers: pointing at `G:\eXoDOS` (or equivalent), pack selection, what genre folders look like, what README.ANS looks like in MyMenu, troubleshooting missing metadata.
 - **Checkpoint E**: user validates both packs on real MiSTer hardware before we close the plan.
 
 ## Out-of-scope (deferred to follow-up plans)
@@ -86,6 +211,10 @@ Native PC + PicoGUS + PicoIDE is **out of scope for this plan** (follow-up plan 
 - All other ExoConverter targets (Batocera, Retropie, Recalbox, etc.) — left untouched.
 - C64Dreams / AppleIIGS / ScummVM converters — untouched.
 - Auto-download of eXoDOS v6 collection itself.
+- TDL replication / TDL config migration (TDL is dead, MyMenu is the only launcher going forward).
+- Analysis of `Top300FINAL.zip.001-017` — the two `.vhd` files at `J:\MiSTer Projects\top-300-final\` are the canonical baseline.
+- Auto-building pack lists from eXoDOS Playlists XMLs (e.g. "build me the MT-32 pack" as a one-click). Hardware hints from playlists ARE in scope; auto-pack-generation from them is a nice follow-up.
+- Per-game `<Screenshot>` / box-art rendering as ANSI for MyMenu splash. README.ANS only for now.
 
 ## Working principles
 - Slow and thorough. Each phase ends with a checkpoint where the user reviews before moving on. No shortcuts.
@@ -93,9 +222,15 @@ Native PC + PicoGUS + PicoIDE is **out of scope for this plan** (follow-up plan 
   - The CSV overrides file uses stdlib `csv`.
   - The dosforge CLI is shelled out to as an external binary supplied by the user (path is configured); ExoDOSConverter does not import dosforge as a Python package and does not inherit any of dosforge's runtime dependencies into its own environment.
   - The cross-platform precheck uses stdlib `shutil.which` and `subprocess`.
-  - New modules (`dosforgevhd.py`, `misterbatrules.py`) and new docs (`AUTOMATION_RULES.md`, `MISTER_BUILD_GUIDE.md`) are pure additions inside the existing ExoDOSConverter project — no project structure change, no new build target.
-- No per-game Python hardcoding. Edge cases go in a CSV overrides file.
-- Do not break the existing Linux ao486vhd.py path while building its replacement.
+  - VHD mount inspection in Phase A uses Windows built-in `Mount-DiskImage` (PowerShell) — read-only, no new tool.
+  - README.ANS generation uses stdlib `textwrap` for word-wrapping and hand-written CP437/ANSI escape sequences — no new ANSI library.
+  - New modules (`dosforgevhd.py`, `misterbatrules.py`, `mistereadmeans.py`) and new docs (`AUTOMATION_RULES.md`, `MISTER_BUILD_GUIDE.md`) are pure additions inside the existing ExoDOSConverter project — no project structure change, no new build target.
+- **Metadata-first.** Any user-visible label, folder name, sort key, description, or supporting file comes from eXoDOS metadata. The toolkit never invents these. Missing metadata → warning + skip that feature for that game, never fabricate.
+- **One VHD, not two.** The dual-VHD (DOS C: + games E:) layout from the original Top 300 is retired. Single VHD with DOS + MyMenu + GAMES on one FAT volume.
+- **LFN by default. Genre folders by default.** Game directories use sanitised eXoDOS titles under genre parents, not 8.3 flat.
+- **Memory-conscious DOS templates.** Every DEVICE/INSTALL/TSR loads HIGH wherever possible.
+- No per-game Python hardcoding. Edge cases go in CSV overrides (`data/mister/overrides.csv`) or genre fixes (`data/fixGenres-<version>.csv`).
+- Do not break the existing Linux `ao486vhd.py` path while building its replacement.
 - All changes must work on both Windows and Linux from day one.
 - Generated DOS artifacts are always CRLF + cp437/latin-1 + DOS-style backslash paths.
 - Run `./pre_commit_cleanup.sh` before commits per repo convention.
