@@ -217,17 +217,14 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
   - **Case-sensitivity (mister.py:57-59 game list lookup).** R30.
   - **Note:** No literal dual-partition `sfdisk` script found — current code writes single-partition (`ao486vhd.py:418-423, 474-479`); refactor target unchanged.
 
-- **A3.** ✅ COMPLETE. Mined `session-state/files/autorun_dump.txt` (2180 lines, 286 games). 12 distinct pattern buckets identified, dominant patterns:
-  - **R1 CD-mount via imgtry: 128/286 (44.8%)** — universal CHD-preferred fallback chain
-  - **R2 @jchoice prompts: 145/286 (50.7%)** — universal pause replacement
-  - **R4 thin launcher wrappers (`call run`): 171/286 (59.8%)** — universal R5 collapse-cd-chain target
-  - **R5 nested `cd <subdir>` chains: 286/286 (universal)** — collapse into single `cd \GAMES\<dosname>\...` per stub
-  - **R7 subst floppy emulation: 11/286 (3.8%)** — preserve verbatim (P2)
-  - **R8 sysctl L1/L2 toggle: 2/286 (0.7%)** — `overrides.csv` `__pre_launch_cmds` (P3)
-  - **R17 custom helper bats (`call go`/`call as`/`call brix`): ~15/286 (5.2%)** — inline helper effect (P2)
-  - **R18 DOS4GW/DPMI residue: 3/286 (1.0%)** — drop REM, keep active (P3)
-  - All P0 patterns are mechanical universals (no per-game rules needed). All P2/P3 patterns are bounded escape-hatches resolvable via `overrides.csv`. **A6 negative findings (no baked sound-init layer, no JCHOICE.EXE joystick-init in 300 launchers) hold against the 286-game AUTORUN.BAT corpus too** — confirming the converter only needs to inject CD-mount + `cd` + launcher + `@jchoice` for the universal case.
-- **A4. ✅ Checkpoint A spec READY.** `ExoDOSConverter/AUTOMATION_RULES.md` (21 KB) committed and pushed. Awaiting user review per the 6-step checklist defined here.
+- **A3.** ✅ COMPLETE (with full-collection re-scan 2026-06-03). Initial mining of `session-state/files/autorun_dump.txt` (Top300_updates curated subset, 286 games) identified 12 pattern buckets; **full eXoDOS v6 mount-type scan** (7666 dosbox.conf files) refined the universe:
+  - **CD-mount frequency (R1):** 1220/7666 games (15.9%) need CD mount across full collection — NOT the 45% the curated Top300 subset suggested. 6446 games (84.1%) have no CD at all. Image-count breakdown: 1132 single-CD / 53 two-CD / 35 three-to-nine-CD. **Two multi-disc patterns identified (R1a, R1b):** Pattern A = disc-swap on single drive letter (Ctrl-F4 style, ~85% of multi-disc) maps cleanly to imgtry; Pattern B = multi-drive expansion content (e.g. Links LS 1997 with 9 images across 7 drives) is constrained by AO486's 2-CD-slot limit and needs `__multi_drive_cd_swap` override + helper bat (see Phase D pre-flight task).
+  - **Floppy frequency (R-Floppy):** 121/7666 games (1.6%) need floppy mount. Mechanical rule.
+  - **Boot frequency (R-Boot):** 16/7666 games (0.2%) use boot cmd, 2 use hdd imgmount. P3 — most are Windows 3.1/95 titles outside AO486 scope.
+  - **R2 @jchoice / R5 cd-chain-collapse / R4 @echo off** remain universal (P0) — apply to every stub regardless of CD presence.
+  - **Subst (R15) / sysctl (R16) / custom helpers (R17) / DOS4GW (R18) / REM (R19)** all remain P2/P3 escape-hatch territory at <6% each.
+  - All findings synthesised into `ExoDOSConverter/AUTOMATION_RULES.md` R1, R1a, R1b, R1c, R-Floppy, R-Boot.
+- **A4. ✅ Checkpoint A spec READY (Rev 2 with full-collection numbers).** `ExoDOSConverter/AUTOMATION_RULES.md` (commit pending) committed and pushed. Awaiting user review per the 6-step checklist defined here.
 - **A5. BOOT-DOS98 VHD inventory.** ✅ COMPLETE. Mounted via 7-Zip layered-archive reader (no admin needed). **Content: PC-DOS 7.10 installer leftover state only — no TDL, no `\UTILS\`, no helpers, no MyMenu, no game-launching artefacts.** Root has stock DOS files (`AUTOEXEC.BAT` 753 B SMARTDRV scaffold, `CONFIG.SYS` 160 B basic HIMEM+DOS=HIGH,UMB, `COMMAND.COM`, `IBMBIO.COM`, `IBMDOS.COM`, `SETVER.EXE`); `DOS\` has the kernel utilities (HIMEM.SYS, SMARTDRV, FORMAT, MEM, MSCDEX, etc.). **A5 implication:** the single-VHD architectural decision is validated — there's nothing to carry forward from BOOT-DOS98 beyond what dosforge's `--boot-mode pcdos71` already provides. All Top300 customisation lived on the games VHD; this VHD is just stock DOS. Full report at `session-state/files/a5_a6_vhd_mining_report.md`.
 
 - **A6. Games VHD inventory.** ✅ COMPLETE. 22 GB FAT32 partition (label `TOP300`) extracted and diffed against `Top300_updates/`. Full report at `session-state/files/a5_a6_vhd_mining_report.md`. **Key findings:**
