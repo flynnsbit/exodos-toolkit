@@ -28,6 +28,15 @@ ExoDOSConverter today can produce a MiSTer payload, but:
 
 The user has hand-fixed ~300 games (Top300_updates repo) to learn the patterns. **In addition**, an earlier wave of fixes was baked directly into the original BOOT-DOS98 + games VHDs and was never source-controlled — those fixes must be extracted from the mounted VHDs and folded into the same rules engine. We want to encode the union of those patterns as **generic rules** so any game exported from the eXoDOS v6 collection comes out runnable without per-game intervention.
 
+### User-supplied historical context
+
+- The original Top 300 image shipped with TDL (Total DOS Launcher) and 8.3 short-name game folders under `E:\GAMES\<DOSNAME>\` because TDL required 8.3.
+- When TDL was replaced by MyMenu, a **parallel** `E:\GAMES\MYMENU\<Long Pretty Name>\` tree was added containing only `AUTORUN.BAT` (which `CD`'d into the real `E:\GAMES\<DOSNAME>\` folder and ran its launcher) and a numbered `README (N).ANS` referenced via a centralised `GAMEANSI\` directory.
+- That `MYMENU\` indirection + `GAMEANSI\readme (N).ans` numbered scheme was a **migration retrofit** to keep the existing TDL game payloads intact, NOT a MyMenu architectural requirement.
+- **For greenfield builds we do NOT replicate that retrofit.** New builds use LFN folder names from the start, with `AUTORUN.BAT` and `README.ANS` inline in each game folder — matching the canonical `DOS_Shareware_MyMenu` reference pack pattern.
+- A6's mining of the original VHDs is still in scope, but we only mine for **rules/patterns** (sound init, CD mounts, drive-letter rewrites, etc.) — not for layout decisions.
+
+
 ## Goal (this plan, MiSTer only)
 
 A single, repeatable, cross-platform build flow such that:
@@ -71,11 +80,9 @@ These are decisions for this revision; treat as load-bearing for all phases belo
      - FEATURE-WARNING: empty `<Notes>` (no README.ANS), missing `<Manual>`, unmapped `<Genre>` → omit feature, report.
      - AMBIGUOUS-HARDWARE: multiple sound-playlist memberships → resolved by precedence above, reported.
    - **No invented metadata.** Where eXoDOS metadata is missing, the toolkit either falls back to a deterministic technical identifier (e.g. `dosname`) or omits the feature; it never fabricates a user-facing value.
-2. **Genre subfolders default = TENTATIVE pending Phase A spike (NEW WARNING).** The plan *target* is genre-folder layout ON by default, but this is **gated on three Phase A blockers**:
-   - **A9 MyMenu spike** must confirm MyMenu's `DOAUTOSELECT` + `DOINFOPOPUP` work correctly with a two-level path (`GAMES\<Genre>\<Title>\AUTORUN.BAT` and a sibling `GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT`). If MyMenu cannot navigate two-level menus, fall back to flat layout for v1.
-   - **A7 genre distribution analysis** must show no extreme skew (e.g. >50% of games landing in `Action`). If the first-genre rule produces a long tail of near-empty buckets or one massive bucket, either change to a multi-folder placement (game appears under each of its genres via shortcuts/copies) or keep flat layout for v1.
-   - **A9 README placement spike** must confirm whether MyMenu finds inline `README.ANS` inside a nested subfolder, OR whether MyMenu requires a centralised file scheme (Top300 used `GAMEANSI\readme (N).ans`, likely for a reason — find the reason in A9 before deciding).
-   The plan *commits* to a metadata-driven layout; the exact shape is finalised at the Checkpoint A review based on the spike results.
+2. **Genre subfolders default = TENTATIVE pending A7 distribution analysis (NARROWED).** The plan *target* is genre-folder layout ON by default. A9 MyMenu navigation + README.ANS placement are now CONFIRMED (see A9 section below — two-level nav works, inline README.ANS works). **Remaining gate is A7 only:**
+   - **A7 genre distribution analysis** must show no extreme skew (e.g. >50% of games landing in `Action`) and <5% unmapped genres. If the first-genre rule produces a long tail of near-empty buckets or one massive bucket, either change to a multi-folder placement (game appears under each of its genres via shortcuts/copies) or keep flat layout for v1.
+   The plan *commits* to a metadata-driven layout; the exact shape is finalised at the Checkpoint A review based on the A7 result.
 3. **Single VHD.** One VHD, one FAT volume. Layout:
    - `C:\` (root): `AUTOEXEC.BAT`, `FDCONFIG.SYS` (or `CONFIG.SYS` per DOS chosen), `COMMAND.COM`-equivalent
    - `C:\FDOS\` or `C:\DOS\` (per DOS chosen by dosforge `--boot-mode`)
@@ -101,13 +108,20 @@ These are decisions for this revision; treat as load-bearing for all phases belo
 
 The order of A1-A10 below reflects dependency: spikes that gate later design decisions run first. A9 (MyMenu layout) and A7 (genre distribution) and A8 (README.ANS spec) are upstream blockers for the rest of the plan.
 
-- **A9 (BLOCKER, runs first). MyMenu layout spike.** Build the smallest possible hand-crafted test trees (no toolkit needed, just hand-edited directories) and stage them onto a small dosforge VHD or the user's existing MiSTer to determine, empirically:
-  - Does MyMenu `DOAUTOSELECT=T` navigate `GAMES\<Title>\AUTORUN.BAT` (flat)? ✓ known yes from Top300.
-  - Does MyMenu navigate `GAMES\<Genre>\<Title>\AUTORUN.BAT` (one-level genre)?
-  - Does MyMenu navigate sibling `GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT` AND not show `MYMENU` itself as a visible game/genre?
-  - Does `DOINFOPOPUP=T` find `README.ANS` inline in the same folder as `AUTORUN.BAT`?
-  - If inline doesn't work: what naming/path/registration does MyMenu require? (Read `DOS_Shareware_MyMenu\` source / docs, search for `DOINFOPOPUP` and `ANS` / `INFO` handling.) Why did Top300 use `GAMEANSI\readme (N).ans` with numbered files?
-  - Output: a short `MYMENU_LAYOUT_FINDINGS.md` deliverable with the chosen canonical layout (flat vs one-level genre vs alternative) and the chosen README.ANS placement (inline vs centralised vs registered-via-INI). This locks the layout for the rest of the plan.
+- **A9 (BLOCKER, runs first). MyMenu layout spike.** RESOLVED via inspection of the canonical `DOS_Shareware_MyMenu` reference pack + user-supplied historical context. Findings:
+  - **README.ANS is inline.** `MYMENU.INI` line `ReadMe=README.ANS` (single global key). MyMenu looks for a file named `README.ANS` in the same directory as the entry being previewed. Verified by inspecting `GAMES\DOOM\README.ANS`, `GAMES\Commander Keen 1\README.ANS`, etc. — every game folder in the reference pack has its own inline file. **No central registry, no numbered files.**
+  - **Two-level navigation works.** Verified by `GAMES\-Genre Examples\Action\Abuse\` and `GAMES\-Genre Examples\MIDI Games\Doom\` in the reference pack — MyMenu walks subdirectories naturally with `DOAUTOSELECT=F` (manual select) or `DOAUTOSELECT=T` (auto-run on entry).
+  - **Sort-prefix trick.** Folders starting with `-` (e.g. `-Genre Examples`, `-Demo Scene`, `-Broken in AO486`, `-New Potential Adds`) sort to the top because of `DoAutoSort=T` (files-before-dirs + ASCII sort puts `-` before letters). We will not use this — our top-level is `GAMES\<Genre>\<Title>\` with no sort prefix needed.
+  - **Why Top300 used `GAMEANSI\readme (N).ans` numbered scheme** — RESOLVED by user: it was a **migration retrofit**. Top300 originally shipped with TDL + 8.3 short-name game folders; when MyMenu replaced TDL, a parallel `E:\GAMES\MYMENU\<Long Name>\` tree was added with auto-launched bats that pointed back to the actual short-name game directories. The centralised numbered ANSI files were a bolt-on for that retrofit. **It is NOT a MyMenu constraint and we are NOT replicating it.**
+  - **No MYMENU indirection folder needed.** For greenfield builds we go directly to LFN folders with inline `AUTORUN.BAT` + inline `README.ANS` per game (matching the canonical reference pack pattern, not the Top300 retrofit pattern).
+  - **Chosen canonical layout (locked for the rest of the plan):**
+    ```
+    C:\GAMES\<Genre>\<Title>\AUTORUN.BAT       ← bat-rewritten launcher
+    C:\GAMES\<Genre>\<Title>\README.ANS        ← generated description
+    C:\GAMES\<Genre>\<Title>\<game-files…>     ← copied game payload
+    ```
+  - **MyMenu visibility** — `DRV = ðShareware Gamesð;C:\GAMES\` (or our equivalent `DRV = ðeXoDOS Gamesð;C:\GAMES\`) makes the GAMES root browseable from MyMenu's drives menu (F2).
+  - Output: A9 is closed without a build-and-stage spike. Findings recorded inline in this section + verified against `DOS_Shareware_MyMenu\MYMENU\MYMENU.INI` and the reference game folders. **A8 (README.ANS spec) is unblocked.**
 
 - **A7 (BLOCKER). eXoDOS metadata + genre distribution analysis.** Stream `G:\eXoDOS\xml\all\MS-DOS.xml` (37 MB) and produce:
   - distribution of `<Genre>` values across all games and the **simulated final folder distribution** after `genre_mapping.mapGenres` (first-genre canonicalisation). Report top-10 buckets with counts and percentages, and the unmapped-genre list.
