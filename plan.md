@@ -60,10 +60,15 @@ These are decisions for this revision; treat as load-bearing for all phases belo
 1. **Metadata-first rule (NEW).** Anywhere the toolkit needs a human-readable string, folder name, description, sort key, or supporting file, it pulls from eXoDOS metadata first. Specifically:
    - **Display labels** (MyMenu entry name, README header, gamelist) come from `<Title>` (or `<SortTitle>` for ordering when present).
    - **Path components** (game folder name on VHD, genre folder name) use a sanitised form of `<Title>` and `<Genre>` via a single `sanitisePathComponent()` helper that:
-     - strips/transliterates characters illegal on FAT/Windows (`<>:"/\|?*`, control chars, trailing dots/spaces),
-     - transliterates common Unicode punctuation to ASCII (smart quotes → `'`, em-dash → `-`, ellipsis → `...`, accented Latin → unaccented),
-     - enforces a max component length (e.g. 64 chars),
-     - rejects Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`) and appends a suffix,
+     - **maps specific illegal chars to readable substitutes** (USER-CHOSEN, A7 finding):
+       - `:`  → ` - ` (space-dash-space, preserves readability)
+       - `?` `*` `|` → drop (delete entirely)
+       - `<` `>` `"` `/` `\` → drop (delete entirely)
+       - control chars (0x00–0x1f) → drop
+     - transliterates common Unicode punctuation to ASCII (smart quotes → `'`, em-dash → `-`, ellipsis → `...`, accented Latin → unaccented, NBSP → space) BEFORE the illegal-char step,
+     - collapses runs of whitespace to a single space, strips leading/trailing whitespace and trailing dots,
+     - enforces a max component length (64 chars),
+     - rejects Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`) — falls back to `dosname`,
      - case-folds for collision detection (FAT is case-insensitive),
      - **falls back to `dosname` (the 8.3 eXoDOS shortname, always present in `ApplicationPath`)** when the sanitised title is empty, colliding, or invalid. This fallback is a technical identity, not invented metadata.
    - Per-game `README.ANS` — generated from `<Notes>` + `<Developer>` + `<Publisher>` + `<ReleaseDate>` + `<Genre>` + `<Series>` + `<MaxPlayers>` + `<PlayMode>`. Rendered as 80-column CP437 text. **README.ANS placement is a hard A9 deliverable** — inline vs centralised will be decided by spike, not assumed.
@@ -71,7 +76,7 @@ These are decisions for this revision; treat as load-bearing for all phases belo
    - **Hardware hints from playlists** for the bat-rewrite rules engine — but **only as a fill-in**, never as an override of the source dosbox config. Precedence (highest → lowest):
      1. Per-game CSV override (`data/mister/overrides.csv`),
      2. Source eXoDOS dosbox bat / `config -set "mididevice=..."` line,
-     3. eXoDOS Playlist membership, using sound-priority order: `MT-32 > Sound Canvas > Gravis Ultrasound > SB/AdLib (implicit default)` — chosen for fidelity (MT-32 is highest-quality and rare; SC GM is broad; GUS is specialised; SB is universal default and needs no special init),
+     3. eXoDOS Playlist membership, using sound-priority order: `MT-32 > Sound Canvas > Gravis Ultrasound > SB/AdLib (implicit default)` — chosen for fidelity (MT-32 is highest-quality and rare; SC GM is broad; GUS is specialised; SB is universal default and needs no special init). **A7 finding: 419 games (5.5%) tagged in BOTH MT-32 AND SC playlists** — the user has confirmed MT-32 wins by default. Games where this is wrong should be addressed by per-game override (level 1) in `data/mister/overrides.csv`.
      4. Hard default (`SB` / no init).
    - Video-platform playlists (`3dfx`, `PCjr`, `CGA Composite`, `REEL Magic`, `IBM Feature Card`) are recorded as **flags** on the game (informational + gating future Native PC compatibility), not as bat-rewrite triggers.
    - **Metadata validation report (NEW).** A precheck phase produces a per-pack report bucketed:
@@ -127,16 +132,16 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
   - **Genre acceptance: PASS on both criteria.** Largest canonical bucket = `Puzzle` 1223 / 7667 = 15.95% (threshold ≤50%). `Unknown` bucket = 69 / 7667 = 0.90% (threshold <5%). Genre subfolder layout is APPROVED for v1.
   - **16 healthy buckets**, all >0.2%, smooth distribution: Puzzle 16%, Adventure-Visual 14%, Strategy-Management 10%, ShootEmUp 9%, Action-Adventure 8%, Platform 7%, Misc 7%, Simulation 6%, RPG 6%, Sports 6%, Racing 3%, BeatEmUp 3%, Gun-FPS 3%, Pinball 0.7%, Tools 0.2%, Unknown 0.9%.
   - **48 raw `<Genre>` values are unmapped** in `GENRE_MAPPER` (most are eXoDOS v6 schema drift: compound values like `Racing & Driving`, `Sports / Football`, `Board Game / Chess`, `Shooter / Scrolling shoot'em up`, `Paddle & Pong`, `Quiz`, `Education`, `Application / Screensaver`). The `startswith()` fallback + multi-genre rules catch most, so only 70 games actually land in `Unknown`. Phase D task: extend `GENRE_MAPPER` with these compound values (mechanical mapping — `Sports / *` → SPORTS, `Board Game / *` → PUZZLE, `Paddle & Pong` → ACTION_ADVENTURE, etc.). Will not block A-checkpoint.
-  - **Title sanitisation hits 1214 games (15.8%)** — almost all triggered by a single `:` in titles like `The Bard's Tale: Tales of the Unknown` → `The Bard's Tale_ Tales of the Unknown`. The default `_` substitution works but looks ugly. **Open user decision: should the sanitisation policy upgrade `:` → ` - ` (em-dash-like) and drop `?` / `*` rather than `_`?** (Tracked separately — does not block A.)
+  - **Title sanitisation hits 1214 games (15.8%)** — almost all triggered by a single `:` in titles like `The Bard's Tale: Tales of the Unknown`. **RESOLVED:** user chose readable substitution — `:` → ` - `, drop `?` / `*` / `|` / `<` / `>` / `"` / `/` / `\`. So `The Bard's Tale: Tales of the Unknown` → `The Bard's Tale - Tales of the Unknown`.
   - **Case-folded title collisions: 3 trivial groups** (Enigma86/96, Escape94/99, jeapnse/JeopSp88). All resolve cleanly via the `dosname` fallback in the sanitisation policy. No special action needed.
   - **Metadata field presence: excellent.** 0% missing `<ReleaseDate>`, 0.01% missing `<Genre>`/`<Developer>`, 0.05% missing `<Publisher>`, 0.21% missing `<Notes>`. The metadata-first rule is well-supported by the data.
-  - **419 games (5.5%) belong to BOTH MT-32 AND Sound Canvas playlists** — this is the *real* ambiguous-hardware bucket. The Decision-#1 precedence `MT-32 > Sound Canvas` resolves deterministically, but **needs a user-validated default**: many of those 419 may have been authored for GM/GS and sound better via `mt32-pi -g -v` (SC). Tracked as an open user decision before Phase D. (See A7 Open Decisions below.)
+  - **419 games (5.5%) belong to BOTH MT-32 AND Sound Canvas playlists** — this is the *real* ambiguous-hardware bucket. **RESOLVED:** user confirmed `MT-32 > Sound Canvas` default. Games that should differ must be addressed via per-game override in `data/mister/overrides.csv`.
   - **Playlist totals (for reference):** MT-32 = 890 games, Sound Canvas = 550, GUS = 70, IBM Feature Card = 16, 3DFX = 29, PCjr = 59, CGA Composite = 231, Printer Support = 9, REEL Magic = 8, Remote Multiplayer = 328.
   - **`<Source>` distribution:** Commercial 4355 / Freeware 3308 / (empty) 4. **`<MaxPlayers>` heavily skewed single-player** (5643 / 7667 = 73.6%) — confirms joystick auto-inject from `<MaxPlayers>` would mostly do nothing useful; restriction to source/override is correct.
   - **`<PlayMode>` distribution:** Single Player 5763, Multiplayer 914, Multiplayer; Single Player 455 — the README.ANS layout can show this verbatim.
-  - **A7 open decisions for Checkpoint A:**
-    1. Sound-precedence default when MT-32 AND Sound Canvas both apply (`MT-32 > SC` per original plan, OR `SC > MT-32`, OR date-based heuristic on `<ReleaseDate>` ≤1991 → MT-32, ≥1992 → SC, OR mandatory per-game override).
-    2. Sanitisation aesthetic: `:` → `_` vs `:` → ` - `, and `?` → `_` vs drop.
+  - **A7 open decisions for Checkpoint A:** ALL RESOLVED.
+    1. ✅ Sound-precedence default `MT-32 > Sound Canvas` confirmed by user (per-game disagreements addressed via `data/mister/overrides.csv`).
+    2. ✅ Sanitisation policy: `:` → ` - `, drop `?` / `*` / `|` / `<` / `>` / `"` / `/` / `\` (user-chosen).
     3. (Phase D, non-blocking) Extend `GENRE_MAPPER` to cover the 48 unmapped compound values.
 
 - **A8 (BLOCKER, depends on A7 + A9). README.ANS specification.** Define the 80-column CP437 layout: header (Title, Year, Genre badge), block of Developer/Publisher/Players/Mode, separator, body (Notes wrapped to 78 cols, hard-capped to N lines that fit MyMenu preview — N determined by A9 spike), footer (Series + Source). Pick a colour scheme (ANSI 16-colour, safe on MyMenu's preview). **Sanitisation policy (NEW from critique):**
