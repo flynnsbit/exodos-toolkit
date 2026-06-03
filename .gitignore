@@ -1,0 +1,16 @@
+# Sibling repos cloned alongside this one are NOT submodules of this repo.
+# Each is its own GitHub repo; this toolkit repo only holds orchestration docs.
+/ExoDOSConverter/
+/dosforge/
+/DOS_Shareware_MyMenu/
+/Top300_updates/
+
+# Common ignores
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.egg-info/
+.DS_Store
+Thumbs.db
