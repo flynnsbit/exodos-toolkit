@@ -217,7 +217,15 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
     - **No JCHOICE.EXE joystick-init invocations in 1_Start.bat for any of the 300 games** — only `@jchoice` as a press-any-key (the same binary, different mode). Confirms the plan's restraint on auto-injecting joystick prompts.
   - **A6 top-line conclusion:** Top300_updates IS the canonical rule source. The 44%-identical baseline confirms there is NOT a hidden pool of VHD-baked rules outside source control — the only VHD-only patterns (R1 CHD migration, R2 pause→@jchoice) are mechanical and universal, and BOTH are now captured as Phase D rules. **No further VHD spelunking required**; A3's mining of `autorun_dump.txt` is the authoritative additional input for game-launcher patterns.
 - **A10.** Synthesise A1+A2+A3+A4+A5+A6+A7+A8+A9 into `ExoDOSConverter/AUTOMATION_RULES.md` (in-repo so it ships with the code). Each rule has: trigger condition, input example, output example, citation back to source file.
-- **Checkpoint A**: present the rules spec to the user before any code changes. User must validate (a) the rules cover all the manual-fix patterns they recall encoding by hand across Top300_updates AND original VHD; (b) the metadata-driven layout choices match their expectations; (c) the chosen MyMenu layout from A9 is acceptable; (d) the genre folder distribution from A7 is acceptable (or flat layout is chosen for v1).
+- **Checkpoint A**: present the rules spec to the user before any code changes. ~15–30 min skim review on user side. **Concrete review checklist:**
+  1. **A5+A6 VHD findings** (open `session-state/files/a5_a6_vhd_mining_report.md`): confirm 4 extracted rules (R1 imgset→imgtry, R2 pause→@jchoice, R3 FIXED.TXT not-migrated, R4 @echo off) match user's memory of hand-edits. Flag any 5th rule. Confirm 11 root-installed games can flatten under `games\` on new VHD. Confirm AfterDOS (`ADDOS\`) drop is fine.
+  2. **A7 genre distribution** (open `session-state/files/a7_metadata_report.txt`): confirm 16 bucket sizes feel right. Spot-check 1–2 raw genre values in the Top 30 mapping. Confirm MT-32>SC default is acceptable.
+  3. **A8 README.ANS samples** (open in `cmd.exe` with `type C:\Projects\ExoDosToolkit\samples\readmeans\*.ans`): verify box layout, truncation marker on DOOM, Unicode handling on Battle Insects, empty-Notes graceful on EGA-Solitaire.
+  4. **A9 MyMenu layout**: confirm `C:\GAMES\<Genre>\<Title>\AUTORUN.BAT` + inline README.ANS is desired; confirm no TDL→MyMenu indirection retrofit needed for greenfield builds; confirm two-level genre nav (not flat, not three-level).
+  5. **Architectural decisions** (yes/no per knob): single VHD, genre subfolders default-on, sound precedence chain, sanitisation map, joystick restraint, LFN+HIGH-memory mandatory.
+  6. **AUTOMATION_RULES.md** (open `ExoDOSConverter/AUTOMATION_RULES.md` after A10): each rule has trigger/input/output/citation; spot-check 3 random rules against source.
+
+  **Outcomes:** green light (proceed to Phase B) | adjustments (update plan + re-present) | architectural change (Rev 5 plan).
 
 ### Phase B — Portability cleanups (do not break existing Linux flow)
 - **B1.** Remove hardcoded user paths (`/home/shawn/exodos-build`) and replace with documented env vars / config keys.
