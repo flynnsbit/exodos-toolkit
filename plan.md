@@ -85,16 +85,21 @@ These are decisions for this revision; treat as load-bearing for all phases belo
      - FEATURE-WARNING: empty `<Notes>` (no README.ANS), missing `<Manual>`, unmapped `<Genre>` → omit feature, report.
      - AMBIGUOUS-HARDWARE: multiple sound-playlist memberships → resolved by precedence above, reported.
    - **No invented metadata.** Where eXoDOS metadata is missing, the toolkit either falls back to a deterministic technical identifier (e.g. `dosname`) or omits the feature; it never fabricates a user-facing value.
-2. **Genre subfolders default = TENTATIVE pending A7 distribution analysis (NARROWED).** The plan *target* is genre-folder layout ON by default. A9 MyMenu navigation + README.ANS placement are now CONFIRMED (see A9 section below — two-level nav works, inline README.ANS works). **Remaining gate is A7 only:**
-   - **A7 genre distribution analysis** must show no extreme skew (e.g. >50% of games landing in `Action`) and <5% unmapped genres. If the first-genre rule produces a long tail of near-empty buckets or one massive bucket, either change to a multi-folder placement (game appears under each of its genres via shortcuts/copies) or keep flat layout for v1.
-   The plan *commits* to a metadata-driven layout; the exact shape is finalised at the Checkpoint A review based on the A7 result.
-3. **Single VHD.** One VHD, one FAT volume. Layout:
+2. **Multi-view stub indirection (NEW — corrects earlier "genre subfolder" model).** MyMenu reads any directory tree live, so the build emits **one payload tree + N view trees**:
+   - **Payload tree (one copy, matches eXoDOS shape):** `C:\GAMES\<dosname>\<game files>` — copied verbatim from `G:\eXoDOS\eXo\eXoDOS\!dos\<dosname>\`. The `<dosname>` (8.3-style eXoDOS internal id) is preserved so eXoDOS-baked paths in the games' own CFG/INI files keep working. Game payloads do NOT contain AUTORUN.BAT or README.ANS at the payload root — those live only in the view stubs.
+   - **View trees (parallel, lightweight stubs):** `C:\<view-root>\<bucket>\<Long Title>\AUTORUN.BAT` + `C:\<view-root>\<bucket>\<Long Title>\README.ANS`. Each stub AUTORUN.BAT is ~10 lines: `@echo off`, `cd \GAMES\<dosname>`, then the rewritten launch sequence (mount CD, run game launcher, etc.). README.ANS is the full A8-spec ANSI metadata file. **Stub cost:** ~4 KB per game per view → 5 simultaneous views over 7667 games ≈ 150 MB total (negligible on 22 GB FAT32).
+   - **Default view set (CONFIGURABLE, asked at Checkpoint A):** candidates include By Year (`C:\1990\<Long Title>\`), By Genre (`C:\Genre\Action\<Long Title>\`), By Playlist (`C:\Playlist\Roland MT-32\<Long Title>\`), By Source (`C:\Source\Commercial\<Long Title>\`), A-Z (`C:\A-Z\D\<Long Title>\`), All Games flat (`C:\All Games\<Long Title>\`).
+   - **No view is mandatory.** Users can disable any view or add custom ones via pack config.
+   - **A7 distribution analysis still useful** — informs whether a single genre bucket is too large, but no longer blocks anything (multi-view makes the problem moot — users who don't like Genre-Puzzle's 1223 entries just navigate via By Year or A-Z).
+   - **README.ANS lives in EACH view stub** because MyMenu's `ReadMe=README.ANS` is resolved relative to the currently-selected entry's directory. The generated content is byte-identical across views for the same game (deterministic A8 generator). At ~2 KB × 5 views × 7667 games ≈ 75 MB, the duplication is cheap.
+   - **MyMenu visibility** — each view-root gets its own `DRV =` line in `MYMENU.INI` so it appears as a top-level drive in MyMenu's F2 drives menu.
+3. **Single VHD.** One VHD, one FAT volume. Layout (UPDATED for multi-view stub model):
    - `C:\` (root): `AUTOEXEC.BAT`, `FDCONFIG.SYS` (or `CONFIG.SYS` per DOS chosen), `COMMAND.COM`-equivalent
    - `C:\FDOS\` or `C:\DOS\` (per DOS chosen by dosforge `--boot-mode`)
    - `C:\UTILS\` — MiSTer helper utilities: `IMGTRY.BAT`, `IMGRESET.BAT`, `JCHOICE.EXE`, `MT32-PI.EXE`, `MPUCTL.EXE`, `BLACKOUT\`, `4DOS\`, `DOSLFNM.COM`, etc. (sourced from user-supplied MyMenu payload + `Top300_updates/utils/` reference)
    - `C:\MYMENU\` — MyMenu binaries (`MYMENU.EXE`, `MYMENU.INI`, etc.)
-   - `C:\GAMES\<Genre>\<Title>\` — one folder per game (with genre subfolders); each contains the game's files **and** the generated `README.ANS` so MyMenu's `DOINFOPOPUP=T` preview shows it.
-   - `C:\GAMES\MYMENU\<Genre>\<Title>\AUTORUN.BAT` — MyMenu entry per game, mirroring the genre layout (exact MyMenu convention verified in Phase A).
+   - `C:\GAMES\<dosname>\<game files>` — payload only (one copy per game, eXoDOS-shaped, no AUTORUN/README at payload root)
+   - `C:\<view-root>\<bucket>\<Long Title>\AUTORUN.BAT` + `README.ANS` — view stubs (one set per enabled view; see Architectural Decision #2)
 4. **LFN on by default.** `DOSLFNM.COM` loaded INSTALLHIGH in CONFIG.SYS so MyMenu and the generated bats can navigate full-name folders.
 5. **High-memory loading discipline.** Every DOS template uses `DOS=HIGH,UMB`, `DOSDATA=UMB`, `DEVICEHIGH=` for drivers, `INSTALLHIGH=` for installables, and `LOADHIGH` (`LH`) for any TSR launched from AUTOEXEC.BAT or per-game bats. Conventional memory is the precious resource.
 6. **TDL is dead.** The original BOOT-DOS98 VHD shipped TDL (Total DOS Launcher with `HANDLERS.INI`, `TDLEXEC.BAT`, `LOADING.SYS`, etc.). We do **not** replicate TDL. MyMenu is the only launcher. TDL artefacts found while inventorying the original VHD are recorded for context but not migrated.
@@ -107,6 +112,11 @@ These are decisions for this revision; treat as load-bearing for all phases belo
    User can override per-pack. CDs/floppies/bootdisks do NOT count toward this budget.
 9. **Drive letters in bats.** Original Top 300 used `E:` for games; bat-rewrite normalises `e:` / `E:\GAMES\…` → `c:` / `C:\GAMES\…` (or drops the line if redundant, since the AUTORUN executes on C: already). CD/floppy drive letters (typically `d:`, `f:`, `g:`, `a:`) are untouched — those are dynamic mount targets, not partition letters.
 
+10. **Hardcoded install-path games — log, don't pre-empt (NEW, user policy).** Some legacy DOS games (Sierra installers, WC3, T7G, TIECD, COKTEL, SCREAMER, etc.) write `C:\<GAME>\` into a CFG/INI/registry at install time and refuse to run if their working dir doesn't match. The original Top300 worked around this by installing those 11 games at the VHD root (`C:\ALBION\`, `C:\WC3\`, etc.) instead of under `GAMES\`. **Policy for the new converter:** trust eXoDOS — it has already pre-processed/patched these games to work from its standard `eXo\eXoDOS\!dos\<dosname>\` layout. Stage every game under `C:\GAMES\<Genre>\<Title>\` uniformly. We do NOT pre-emptively replicate the C:\ root-install pattern. Detection happens in two complementary places:
+    - **Phase D pre-flight scan (automated, cheap).** Before staging a game's payload, grep its CFG/INI/CMD/PIF files for hardcoded `C:\` references. Anything matching `C:\<TOKEN>\` where `<TOKEN>` is not in the allowlist (`GAMES`, `UTILS`, `DOS`, `FDOS`, `MYMENU`, `WINDOWS`) emits a HARDPATH-WARNING line in the per-pack build report, naming the game and the offending file+line. The game still stages normally — the warning just tells the user to test it first.
+    - **Phase E game-testing harness (manual on first run, persisted).** When a game fails on first launch (boot screen → error → exit), the user records it in `data/mister/overrides.csv` with a `__force_root_install: true` flag. The next build moves that game to `C:\<Title>\` and rewrites its AUTORUN.BAT to `cd \<Title>` instead of `cd \GAMES\<Genre>\<Title>`. Rare escape hatch; default is the uniform layout.
+    - **Negative finding to record:** if zero games trigger HARDPATH-WARNING across a full eXoDOS v6 conversion, the override mechanism is documented for completeness but never used in practice.
+
 ## Approach (phased)
 
 ### Phase A — Analysis & baseline (REORDERED: blocking spikes first)
@@ -117,15 +127,21 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
   - **README.ANS is inline.** `MYMENU.INI` line `ReadMe=README.ANS` (single global key). MyMenu looks for a file named `README.ANS` in the same directory as the entry being previewed. Verified by inspecting `GAMES\DOOM\README.ANS`, `GAMES\Commander Keen 1\README.ANS`, etc. — every game folder in the reference pack has its own inline file. **No central registry, no numbered files.**
   - **Two-level navigation works.** Verified by `GAMES\-Genre Examples\Action\Abuse\` and `GAMES\-Genre Examples\MIDI Games\Doom\` in the reference pack — MyMenu walks subdirectories naturally with `DOAUTOSELECT=F` (manual select) or `DOAUTOSELECT=T` (auto-run on entry).
   - **Sort-prefix trick.** Folders starting with `-` (e.g. `-Genre Examples`, `-Demo Scene`, `-Broken in AO486`, `-New Potential Adds`) sort to the top because of `DoAutoSort=T` (files-before-dirs + ASCII sort puts `-` before letters). We will not use this — our top-level is `GAMES\<Genre>\<Title>\` with no sort prefix needed.
-  - **Why Top300 used `GAMEANSI\readme (N).ans` numbered scheme** — RESOLVED by user: it was a **migration retrofit**. Top300 originally shipped with TDL + 8.3 short-name game folders; when MyMenu replaced TDL, a parallel `E:\GAMES\MYMENU\<Long Name>\` tree was added with auto-launched bats that pointed back to the actual short-name game directories. The centralised numbered ANSI files were a bolt-on for that retrofit. **It is NOT a MyMenu constraint and we are NOT replicating it.**
-  - **No MYMENU indirection folder needed.** For greenfield builds we go directly to LFN folders with inline `AUTORUN.BAT` + inline `README.ANS` per game (matching the canonical reference pack pattern, not the Top300 retrofit pattern).
-  - **Chosen canonical layout (locked for the rest of the plan):**
+  - **Why Top300 used `GAMEANSI\readme (N).ans` numbered scheme** — REVISED EXPLANATION. Originally I thought this was a TDL→MyMenu migration hack. The user later corrected this: **the MyMenu indirection pattern is in fact the correct way to use MyMenu** for arbitrary metadata-driven navigation — see Architectural Decision #2 (multi-view stub indirection). What Top300 did right: parallel view tree pointing back to actual game folders. What Top300 did suboptimally: a single centralised `GAMEANSI\readme (N).ans` numbered scheme instead of one inline `README.ANS` per stub. The new converter adopts the indirection pattern wholesale and puts `README.ANS` inline in each stub directory (matching the canonical `DOS_Shareware_MyMenu` reference pack).
+  - **Stub layout used everywhere (LOCKED per Architectural Decision #2):**
     ```
-    C:\GAMES\<Genre>\<Title>\AUTORUN.BAT       ← bat-rewritten launcher
-    C:\GAMES\<Genre>\<Title>\README.ANS        ← generated description
-    C:\GAMES\<Genre>\<Title>\<game-files…>     ← copied game payload
+    C:\GAMES\<dosname>\<game files>                              ← payload (one copy)
+    C:\<view-root>\<bucket>\<Long Title>\AUTORUN.BAT             ← stub (per view)
+    C:\<view-root>\<bucket>\<Long Title>\README.ANS              ← per-stub ANSI
     ```
-  - **MyMenu visibility** — `DRV = ðShareware Gamesð;C:\GAMES\` (or our equivalent `DRV = ðeXoDOS Gamesð;C:\GAMES\`) makes the GAMES root browseable from MyMenu's drives menu (F2).
+    Stub AUTORUN.BAT pattern (~10 lines):
+    ```
+    @echo off
+    cd \GAMES\<dosname>
+    <CD/floppy mount lines via imgtry, per A6-R1>
+    <launcher invocation, e.g. call run.bat>
+    @jchoice
+    ```
   - Output: A9 is closed without a build-and-stage spike. Findings recorded inline in this section + verified against `DOS_Shareware_MyMenu\MYMENU\MYMENU.INI` and the reference game folders. **A8 (README.ANS spec) is unblocked.**
 
 - **A7 (BLOCKER). eXoDOS metadata + genre distribution analysis.** ✅ COMPLETE. Stream `G:\eXoDOS\xml\all\MS-DOS.xml` (37 MB) and produce a full distribution report. Analyser at `session-state/files/a7_metadata_report.py`; full report at `session-state/files/a7_metadata_report.txt`. Key findings on the full eXoDOS v6 collection (**7667 games**):
@@ -194,7 +210,7 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
 - **A5. BOOT-DOS98 VHD inventory.** ✅ COMPLETE. Mounted via 7-Zip layered-archive reader (no admin needed). **Content: PC-DOS 7.10 installer leftover state only — no TDL, no `\UTILS\`, no helpers, no MyMenu, no game-launching artefacts.** Root has stock DOS files (`AUTOEXEC.BAT` 753 B SMARTDRV scaffold, `CONFIG.SYS` 160 B basic HIMEM+DOS=HIGH,UMB, `COMMAND.COM`, `IBMBIO.COM`, `IBMDOS.COM`, `SETVER.EXE`); `DOS\` has the kernel utilities (HIMEM.SYS, SMARTDRV, FORMAT, MEM, MSCDEX, etc.). **A5 implication:** the single-VHD architectural decision is validated — there's nothing to carry forward from BOOT-DOS98 beyond what dosforge's `--boot-mode pcdos71` already provides. All Top300 customisation lived on the games VHD; this VHD is just stock DOS. Full report at `session-state/files/a5_a6_vhd_mining_report.md`.
 
 - **A6. Games VHD inventory.** ✅ COMPLETE. 22 GB FAT32 partition (label `TOP300`) extracted and diffed against `Top300_updates/`. Full report at `session-state/files/a5_a6_vhd_mining_report.md`. **Key findings:**
-  - **Layout:** 11 root-installed game dirs (ALBION/, COKTEL/, INDY256/, SCREAMER/, SIERRA/, T7G/, TIECD/, TIM2/, WC3/, WINTER/, THEME.CD/) sit outside `games/` for legacy reasons; `games/` holds the 302 TDL-managed games; `utils/` has the canonical helpers; `files/` is TDL metadata cache; `ADDOS/` is **AfterDOS screensaver** (.ADD modules — cosmetic, NOT a MyMenu retrofit, NOT migrated); root TDL artefacts (TDL.EXE, HANDLERS.INI, TDLEXEC.BAT, TDLRESET.BAT, RUNME.BAT, TDL.INI, TITLES.*) all retired.
+  - **Layout:** 11 root-installed game dirs (ALBION/, COKTEL/, INDY256/, SCREAMER/, SIERRA/, T7G/, TIECD/, TIM2/, WC3/, WINTER/, THEME.CD/) sit outside `games/` because they had **hardcoded install-path requirements** (CFG/INI/registry entries baked-in at install time pointing to `C:\<GAME>\`). User policy: trust eXoDOS pre-processing, stage all games uniformly under `C:\GAMES\<Genre>\<Title>\`, log any HARDPATH-WARNINGs from the Phase D pre-flight scan, escape-hatch via `__force_root_install` override on test failure (see Architectural Decision #10). `games/` holds the 302 TDL-managed games; `utils/` has the canonical helpers; `files/` is TDL metadata cache; `ADDOS/` is **AfterDOS screensaver** (.ADD modules — cosmetic, NOT a MyMenu retrofit, NOT migrated); root TDL artefacts (TDL.EXE, HANDLERS.INI, TDLEXEC.BAT, TDLRESET.BAT, RUNME.BAT, TDL.INI, TITLES.*) all retired.
   - **`utils/` helpers (migrate to new VHD's `C:\UTILS\`):** `imgset.exe` (THE mount helper), `SYSCTL.COM` (MiSTer L1/L2 cache toggle), `SBCTL.EXE` (Sound Blaster control), `IMG2DSK.COM`, `4F.COM` (file manager), `PICTVIEW/`, `WBAT/`, `LIST.COM`, `TV.EXE`, `CWSDPMI.EXE`, plus the Top300_updates `utils/` superset which adds `4dos/`, `blackout/`, `dn/` `dn2/` (DOS Navigator), `freebb12/`, `HXRT/`, `univbe/`, `UNIVBE51/`, `vc/` (Volkov Commander).
   - **TDL naming convention (300/300 games):** `1_Start.bat`, `3_Setup.bat`, `4_Edit.bat` per game, plus optional `run.bat` (203 games), `network.bat` (53), and per-game installer helpers.
   - **Source-control delta (SHA256, all 299 overlapping games):**
