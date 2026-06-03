@@ -144,14 +144,48 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
     2. ✅ Sanitisation policy: `:` → ` - `, drop `?` / `*` / `|` / `<` / `>` / `"` / `/` / `\` (user-chosen).
     3. (Phase D, non-blocking) Extend `GENRE_MAPPER` to cover the 48 unmapped compound values.
 
-- **A8 (BLOCKER, depends on A7 + A9). README.ANS specification.** Define the 80-column CP437 layout: header (Title, Year, Genre badge), block of Developer/Publisher/Players/Mode, separator, body (Notes wrapped to 78 cols, hard-capped to N lines that fit MyMenu preview — N determined by A9 spike), footer (Series + Source). Pick a colour scheme (ANSI 16-colour, safe on MyMenu's preview). **Sanitisation policy (NEW from critique):**
-  - Strip ALL ASCII control characters except `\t`, `\r`, `\n` (no `ESC`, no `BEL`, etc.) — metadata must not be able to inject terminal escape sequences.
-  - Transliterate common Unicode punctuation to ASCII (smart quotes, em/en-dash, ellipsis, accented Latin) BEFORE CP437 encoding.
-  - CP437-encode with `errors='replace'` (substitute `?` for un-mappable chars) AND log per-game which chars were replaced.
-  - Normalise whitespace (collapse multiple spaces, strip trailing whitespace per line).
-  - Truncate body to a deterministic max length (e.g. 80×N where N comes from A9), with a `[…]` marker if truncated.
-  - Output is deterministic — same metadata always produces byte-identical README.ANS.
-  - Produce sample renders for 4 games covering: short Notes, long Notes (>2 KB), Notes with smart quotes/em-dashes, empty Notes. Save to `session-state/files/`.
+- **A8 (BLOCKER, depends on A7 + A9). README.ANS specification.** ✅ DEFINED. A9 confirmed inline `README.ANS` placement; A7 confirmed metadata is comprehensive (99%+ field presence). **Concrete spec (locked):**
+  - **Canvas:** 80 columns × ≤25 visible rows (default DOS text-mode size; MyMenu renders fullscreen on preview). One trailing newline. Always ends with `[0m` reset.
+  - **Encoding:** CP437 with `errors='replace'`. Line endings = CRLF. No BOM. Output is byte-identical for identical input (no timestamps).
+  - **Sanitisation pipeline (USER-CONFIRMED, in this exact order):**
+    1. Strip ALL ASCII control characters except `\t` (0x09), `\n` (0x0A), `\r` (0x0D). No `ESC` (0x1B) — metadata cannot inject our own escapes.
+    2. Transliterate Unicode punctuation to ASCII (smart quotes → `'`, em-dash/en-dash → `-`, ellipsis → `...`, NBSP → space, common accented Latin → unaccented).
+    3. Collapse runs of whitespace within paragraphs; preserve blank-line paragraph separators.
+    4. Word-wrap `<Notes>` to 76 cols (room for 2-char left margin inside the box).
+    5. Hard-cap body to **18 wrapped lines** (~2.0 KB ASCII payload, fits well under the typical 2-4 KB hand-made README envelope). If truncated, append `[...]` marker on the next line.
+    6. CP437-encode at the very end. Log any character that needed replacement, per game.
+  - **Layout template (all box-drawing chars are CP437):**
+    ```
+    +-- row 1: top border (double-line, cols 1-80) ---+
+    | row 2: Title (cyan bold), centred, max 76 chars |
+    +-- row 3: separator (single-line) ----------------+
+    | row 4: Year:<y>  Genre:<g>  Source:<s>          |
+    | row 5: Developer: <developer>                    |
+    | row 6: Publisher: <publisher>                    |
+    | row 7: Players: <maxplayers>  Mode: <playmode>  |
+    +-- row 8: separator (single-line) ----------------+
+    | rows 9-26: Notes body, word-wrapped to 76 cols   |
+    +-- row 27 (or wherever body ends): footer --------+
+    | Series: <semicolon-list, truncated to 76 cols>   |
+    +-- row N: bottom border (double-line) ------------+
+    ```
+  - **Colour scheme (ANSI 16-colour, safe palette):**
+    - Background: black (`[40m`)
+    - Borders: bright white (`[1;37m`)
+    - Title: bright cyan (`[1;36m`)
+    - Field labels (`Year:`, `Developer:` etc.): bright yellow (`[1;33m`)
+    - Field values: white (`[0;37m`)
+    - Body (Notes): white (`[0;37m`)
+    - Footer (Series): grey/dim (`[0;37m`)
+    - Always reset between cells; always `[0m` at end.
+  - **Fallback rules (NEW from A7 metadata-presence findings):**
+    - Missing `<Notes>`: omit the body section entirely; close box after the info block. (16 games / 0.21%.)
+    - Missing `<Developer>`/`<Publisher>`/`<MaxPlayers>`/`<PlayMode>`: show `n/a` for that field, keep the row.
+    - Missing `<Genre>`: show `(unclassified)` in the Genre slot. (1 game.)
+    - Missing `<Source>`/`<Series>`: omit that field/footer row.
+  - **Deterministic truncation marker:** `[...] (description truncated, see manual)` on the last line when body exceeds 18 lines.
+  - **Sample renders (deliverable):** generate `README.ANS` for 4 games covering: (a) short Notes (Commander Keen 1-ish), (b) long Notes >2 KB (Ultima Underworld-ish), (c) Notes with Unicode punctuation (smart quotes), (d) empty Notes. Save to `session-state/files/sample_readmeans/`.
+  - **Implementation note:** prototype lives at `session-state/files/mistereadmeans_proto.py` and is hand-runnable against `G:\eXoDOS\xml\all\MS-DOS.xml`; the production module `ExoDOSConverter/mistereadmeans.py` is built in Phase D3a.
 
 - **A1.** Inventory the existing MiSTer flow end-to-end (`ExoConverter` → `GameGenerator.__postConversionForMister__` → `mister.batsAndMounts` → `exoconverter.__postConversion__` → `mymenupacker` → `ao486vhd.Ao486VhdBuilder`).
 - **A2.** Catalog every Linux-only or OS-coupled call (path separators, mtools/sfdisk/fatresize, hardcoded `/home/shawn/...`, subprocess assumptions, dual-partition `sfdisk` script in `ao486vhd.py`).
