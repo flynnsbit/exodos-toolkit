@@ -206,10 +206,28 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
   - **Sample renders (deliverable):** generate `README.ANS` for 4 games covering: (a) short Notes (Commander Keen 1-ish), (b) long Notes >2 KB (Ultima Underworld-ish), (c) Notes with Unicode punctuation (smart quotes), (d) empty Notes. Save to `session-state/files/sample_readmeans/`.
   - **Implementation note:** prototype lives at `session-state/files/mistereadmeans_proto.py` and is hand-runnable against `G:\eXoDOS\xml\all\MS-DOS.xml`; the production module `ExoDOSConverter/mistereadmeans.py` is built in Phase D3a.
 
-- **A1.** Inventory the existing MiSTer flow end-to-end (`ExoConverter` → `GameGenerator.__postConversionForMister__` → `mister.batsAndMounts` → `exoconverter.__postConversion__` → `mymenupacker` → `ao486vhd.Ao486VhdBuilder`).
-- **A2.** Catalog every Linux-only or OS-coupled call (path separators, mtools/sfdisk/fatresize, hardcoded `/home/shawn/...`, subprocess assumptions, dual-partition `sfdisk` script in `ao486vhd.py`).
-- **A3.** Catalog every hardcoded per-game artifact (`mister.removeUnusedCds` dict, `mister.handleRunBat` dict, `lists.gamesWithRunBatHandling`, `commandhandler.py:94` Carmaged exception, `gamegenerator.py:126` SWTieCD special-case).
-- **A4. Reverse-engineer Top300_updates** — enumerate distinct patterns in `games/**/AUTORUN.BAT` and `games/**/RUN.BAT`. Bucket them into rule categories (no-CD, single-CD, multi-CD, single-floppy, multi-floppy, CD+floppy, bootdisk, menu-driven sound selection, joystick init, jchoice prompts, custom helper bats per game, sysctl/L1-L2 cache toggles, subst for floppy emulation, etc.). Source is the dump at `session-state/files/autorun_dump.txt` (2180 lines, 286 games).
+- **A1.** ✅ COMPLETE. Inventoried existing MiSTer flow end-to-end: 9-stage pipeline from `main.py`/`exotui.py` entry → `ExoConverter.convertGames` (`exoconverter.py:41-100`) → `GameGenerator.convertGame` (`gamegenerator.py:67-76`) → `__postConversionForMister__` (`gamegenerator.py:267-320`) → `mister.batsAndMounts` (`mister.py:35-70`) + `convertImgMount`/`convertMount`/`convertBoot`/`handleRunBat`/`convertSoundConfig` → `mymenupacker.copySupportZips`+`extractFrontend` → `Ao486VhdBuilder.build` (`ao486vhd.py:34-140`). Hardcoded artefacts: `mister.removeUnusedCds` dict (mister.py:13-32), `mister.handleRunBat` dict (mister.py:80-90), `lists.gamesWithRunBatHandling`, `commandhandler.py:94` Carmaged exception, `gamegenerator.py:125-137` SWTieCD stub, `gamegenerator.py:94-121` needsFirstGame map. All captured as R21-R24 retirement targets in `ExoDOSConverter/AUTOMATION_RULES.md`.
+
+- **A2.** ✅ COMPLETE. Cataloged 35 OS-coupling sites across the codebase. Key categories:
+  - **Hardcoded user paths (3 sites):** `ao486vhd.py:300-304, 331-333` (`/home/shawn/exodos-build`, `/mnt`, `/media/$USER`, `/run/media/$USER`).
+  - **Linux-only tool invocations (9 sites in ao486vhd.py):** `mdir`, `fatresize`, `qemu-img`, `sfdisk`, `mformat`, `mcopy`, `mattrib` — all retired in Phase C by `DosForgeVhdBuilder` replacement.
+  - **Path-separator assumptions (9 sites):** `mister.py:188-200, 225-267`, `commandhandler.py:69-200`, `gamegenerator.py:60-61`, `metadatahandler.py:70-80`, `util.py:291`. Centralised via R25.
+  - **Platform branches (7 sites):** `util.py:155-360`, `commandhandler.py:173-175`, `metadatahandler.py:139-144`, `exogui.py:43-44`. Consolidated via R28.
+  - **Line endings (correct already in mister.py:37/77/281/339; needs fix in ao486vhd.py:211-236).** R29.
+  - **Case-sensitivity (mister.py:57-59 game list lookup).** R30.
+  - **Note:** No literal dual-partition `sfdisk` script found — current code writes single-partition (`ao486vhd.py:418-423, 474-479`); refactor target unchanged.
+
+- **A3.** ✅ COMPLETE. Mined `session-state/files/autorun_dump.txt` (2180 lines, 286 games). 12 distinct pattern buckets identified, dominant patterns:
+  - **R1 CD-mount via imgtry: 128/286 (44.8%)** — universal CHD-preferred fallback chain
+  - **R2 @jchoice prompts: 145/286 (50.7%)** — universal pause replacement
+  - **R4 thin launcher wrappers (`call run`): 171/286 (59.8%)** — universal R5 collapse-cd-chain target
+  - **R5 nested `cd <subdir>` chains: 286/286 (universal)** — collapse into single `cd \GAMES\<dosname>\...` per stub
+  - **R7 subst floppy emulation: 11/286 (3.8%)** — preserve verbatim (P2)
+  - **R8 sysctl L1/L2 toggle: 2/286 (0.7%)** — `overrides.csv` `__pre_launch_cmds` (P3)
+  - **R17 custom helper bats (`call go`/`call as`/`call brix`): ~15/286 (5.2%)** — inline helper effect (P2)
+  - **R18 DOS4GW/DPMI residue: 3/286 (1.0%)** — drop REM, keep active (P3)
+  - All P0 patterns are mechanical universals (no per-game rules needed). All P2/P3 patterns are bounded escape-hatches resolvable via `overrides.csv`. **A6 negative findings (no baked sound-init layer, no JCHOICE.EXE joystick-init in 300 launchers) hold against the 286-game AUTORUN.BAT corpus too** — confirming the converter only needs to inject CD-mount + `cd` + launcher + `@jchoice` for the universal case.
+- **A4. ✅ Checkpoint A spec READY.** `ExoDOSConverter/AUTOMATION_RULES.md` (21 KB) committed and pushed. Awaiting user review per the 6-step checklist defined here.
 - **A5. BOOT-DOS98 VHD inventory.** ✅ COMPLETE. Mounted via 7-Zip layered-archive reader (no admin needed). **Content: PC-DOS 7.10 installer leftover state only — no TDL, no `\UTILS\`, no helpers, no MyMenu, no game-launching artefacts.** Root has stock DOS files (`AUTOEXEC.BAT` 753 B SMARTDRV scaffold, `CONFIG.SYS` 160 B basic HIMEM+DOS=HIGH,UMB, `COMMAND.COM`, `IBMBIO.COM`, `IBMDOS.COM`, `SETVER.EXE`); `DOS\` has the kernel utilities (HIMEM.SYS, SMARTDRV, FORMAT, MEM, MSCDEX, etc.). **A5 implication:** the single-VHD architectural decision is validated — there's nothing to carry forward from BOOT-DOS98 beyond what dosforge's `--boot-mode pcdos71` already provides. All Top300 customisation lived on the games VHD; this VHD is just stock DOS. Full report at `session-state/files/a5_a6_vhd_mining_report.md`.
 
 - **A6. Games VHD inventory.** ✅ COMPLETE. 22 GB FAT32 partition (label `TOP300`) extracted and diffed against `Top300_updates/`. Full report at `session-state/files/a5_a6_vhd_mining_report.md`. **Key findings:**
