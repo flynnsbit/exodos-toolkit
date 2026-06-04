@@ -122,6 +122,22 @@ These are decisions for this revision; treat as load-bearing for all phases belo
     - **Implication for spec:** the rules engine (Phase D) emits two output modes — `mymenu_mode` (stubs + AUTOEXEC = `MYMENU.EXE`) and `single_game_mode` (direct AUTOEXEC = `\GAMES\<dosname>\<dosname>.bat`). Same rule library, different terminal target.
     - **Out of scope:** "what if user wants single-game-mode UX for a 2-game pack" — not a use case we'll support; the rule is strictly N>1 ⇒ MyMenu.
 
+12. **MiSTer CPU ceiling = 486SX/66 MHz (NEW, 2026-06-03 user rule).** The AO486 core tops out at a 486SX-equivalent. Games requiring Pentium-class CPU are **excluded from MiSTer scope at game-selection time** (NOT at build time — they never get into a pack). This rule is **MiSTer-only**; the future Native-PC + PicoGUS + PicoIDE backend has no such limit.
+    - **Auto-detection signals (from per-game `dosbox.conf`, scanned across full eXoDOS v6 on 2026-06-03):**
+      - `cycles=max` (5.6% / 431 games) → EXCLUDE (Pentium-class throttle)
+      - `cycles=<bare>` ≥ 25000 (13.3% / 1022 games) → EXCLUDE
+      - `cputype=pentium`, `pentium_slow`, `pentium_mmx` (21 games) → EXCLUDE
+      - `cycles=auto` (50.7% / 3886 games) → INCLUDE (DOSBox auto adapts; safe default for 486-era)
+      - `cycles=<bare>` < 25000 (11.7% + 17.9% = 29.6% / 2266 games) → INCLUDE (XT/286/386/486-class)
+      - `cycles=fixed <N>` (5 games) → INCLUDE if N<25000
+      - `cputype=386*`, `486_slow`, `auto`, `normal`, empty (>99% of games) → INCLUDE
+      - Missing `dosbox.conf` (0.7% / 55 games) → REVIEW (likely native-DOS or installer-broken)
+    - **Net estimate: ~1450 / 7666 games (~19%) excluded from MiSTer scope; ~6216 / 7666 (~81%) eligible.**
+    - **Manual override:** `data/mister/overrides.csv` column `__force_mister_include: true` lets a power-user opt a Pentium-class game in anyway (they accept the responsibility for slow performance / broken-ness).
+    - **Manual exclusion:** `__force_mister_exclude: true` for games that pass auto-detection but are known broken on AO486 (the canonical `DOS_Shareware_MyMenu` reference pack has a `-Broken in AO486\` sort-prefix folder hinting prior art for such a list).
+    - **Reporting:** the precheck phase emits `MISTER-CPU-EXCLUDE` lines per excluded game in the build report so the user sees what was filtered and why.
+    - **Implementation site:** filter applied in the converter's game-list builder BEFORE staging starts, so excluded games never appear in the pack, never get view stubs, never count toward payload size.
+
 10. **Hardcoded install-path games — log, don't pre-empt (NEW, user policy).** Some legacy DOS games (Sierra installers, WC3, T7G, TIECD, COKTEL, SCREAMER, etc.) write `C:\<GAME>\` into a CFG/INI/registry at install time and refuse to run if their working dir doesn't match. The original Top300 worked around this by installing those 11 games at the VHD root (`C:\ALBION\`, `C:\WC3\`, etc.) instead of under `GAMES\`. **Policy for the new converter:** trust eXoDOS — it has already pre-processed/patched these games to work from its standard `eXo\eXoDOS\!dos\<dosname>\` layout. Stage every game under `C:\GAMES\<Genre>\<Title>\` uniformly. We do NOT pre-emptively replicate the C:\ root-install pattern. Detection happens in two complementary places:
     - **Phase D pre-flight scan (automated, cheap).** Before staging a game's payload, grep its CFG/INI/CMD/PIF files for hardcoded `C:\` references. Anything matching `C:\<TOKEN>\` where `<TOKEN>` is not in the allowlist (`GAMES`, `UTILS`, `DOS`, `FDOS`, `MYMENU`, `WINDOWS`) emits a HARDPATH-WARNING line in the per-pack build report, naming the game and the offending file+line. The game still stages normally — the warning just tells the user to test it first.
     - **Phase E game-testing harness (manual on first run, persisted).** When a game fails on first launch (boot screen → error → exit), the user records it in `data/mister/overrides.csv` with a `__force_root_install: true` flag. The next build moves that game to `C:\<Title>\` and rewrites its AUTORUN.BAT to `cd \<Title>` instead of `cd \GAMES\<Genre>\<Title>`. Rare escape hatch; default is the uniform layout.
