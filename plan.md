@@ -364,6 +364,43 @@ out/baseline-001-reshaped/
 - → recommended VHD size: ~200-250 MB (MS-DOS 6.22 FAT16 fine)
 - media/ external on SD: 1155 MB
 
+### Test-Build Loop — dosforge hand-off VERIFIED (2026-06-03)
+
+`dosforge create` consumes `vhd-root/` cleanly via `--custom-payload-path`. Invocation:
+```
+dosforge create --path baseline-001.vhd --media-type vhd --size 400M --format fat16 \
+  --boot-mode msdos622 --dos-install-profile full --label EXODOS \
+  --custom-payload-path .../baseline-001-reshaped/vhd-root --overwrite
+```
+Build time: ~7 minutes (no chatty stdout). Result: 400 MB VHD, 250 MB free after staging.
+
+**VHD layout verified via `dosforge ls`:**
+- `/` — IO.SYS / MSDOS.SYS / COMMAND.COM (MS-DOS 6.22 boot), AUTOEXEC.BAT, CONFIG.SYS, /DOS/, /GAMES/, /MYMENU/, /manuals/
+- `/DOS/` — full util tree (ATTRIB, CHKDSK, DEBUG, FORMAT, MEM, etc.)
+- `/GAMES/` — all 5 long-named folders preserved with 8.3 aliases (`COMMAN~1`, `THE7TH~1`, etc.)
+- `/MYMENU/` — MYMENU.EXE/INI + GAMEANSI/ + scrsaver/ + utils/
+
+**dosforge-emitted AUTOEXEC.BAT (minimal):**
+```
+@ECHO OFF
+PATH C:\;C:\DOS
+PROMPT $P$G
+```
+**dosforge-emitted CONFIG.SYS (minimal):**
+```
+FILES=30
+BUFFERS=20
+```
+
+**Hand-off gaps (now Phase B/D todos t1b/t1c/t1d):**
+1. **t1b** — AUTOEXEC.BAT lacks MyMenu auto-launch tail. New flow: after `dosforge create`, use `dosforge put` to overwrite AUTOEXEC.BAT with an augmented version that adds `call C:\MYMENU\MENU.BAT` (mymenu_mode) or `cd \GAMES\<dosname>` + `call <dosname>.bat` (single_game_mode).
+2. **t1b** — CONFIG.SYS lacks HIMEM/UMB. Must augment per Architectural Decision #5 (high-memory loading discipline).
+3. **t1c** — MENU.BAT (from MyMenu payload) expects `c:\utils\doslfnm.com` but DOSLFNM.COM lives at `/MYMENU/utils/`. Need to either copy to `/UTILS/` or rewrite MENU.BAT. Hits every build.
+4. **t1d** — Bat-newline bug in existing converter: `call runcall run` (DOOM), `call run.batcall run.bat` (7thguest). Missing CRLF between concatenated lines. Phase B bug fix.
+5. **R1a multi-disc gap (already tracked)** — 7thguest still only mounts t7g1.cue at the VHD level; t7g2.cue dropped.
+
+**The hand-off is unblocked.** dosforge does exactly what the user wanted: hydrates an arbitrary payload tree into a bootable VHD with the chosen DOS. Next test-build cycle (t2) will integrate dosforge invocation into the converter and add the AUTOEXEC/CONFIG augmentation.
+
 ### Phase B — Portability cleanups (do not break existing Linux flow)
 - **B1.** Remove hardcoded user paths (`/home/shawn/exodos-build`) and replace with documented env vars / config keys.
 - **B2.** Audit all `os.path.join`/`ntpath`/`localOSPath` usage; verify Windows + Linux behave identically when generating DOS-style bats (CRLF + backslash inside generated content, OS-native separators on filesystem ops).
