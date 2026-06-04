@@ -107,6 +107,24 @@ These are decisions for this revision; treat as load-bearing for all phases belo
 5. **High-memory loading discipline.** Every DOS template uses `DOS=HIGH,UMB`, `DOSDATA=UMB`, `DEVICEHIGH=` for drivers, `INSTALLHIGH=` for installables, and `LOADHIGH` (`LH`) for any TSR launched from AUTOEXEC.BAT or per-game bats. Conventional memory is the precious resource.
 6. **TDL is dead.** The original BOOT-DOS98 VHD shipped TDL (Total DOS Launcher with `HANDLERS.INI`, `TDLEXEC.BAT`, `LOADING.SYS`, etc.). We do **not** replicate TDL. MyMenu is the only launcher. TDL artefacts found while inventorying the original VHD are recorded for context but not migrated.
 7. **External media unchanged.** CDs/floppies/bootdisks remain external next to the VHD in `cd/`, `floppy/`, `bootdisk/` companions and mount via `imgset`/`imgtry`. They do NOT count toward VHD size budget.
+
+7a. **Payload-tree output layout (NEW, 2026-06-03 user rule).** The converter writes a structured output directory the dosforge step then hydrates. Two strictly-separate sibling trees:
+    ```
+    out/<packname>/
+      vhd-root/                   ← dosforge --hydrate-from=vhd-root/ → C:\
+        AUTOEXEC.BAT
+        CONFIG.SYS (or FDCONFIG.SYS)
+        DOS/ or FDOS/             (per DOS chosen)
+        UTILS/
+        MYMENU/                   (mymenu_mode only)
+        GAMES/<dosname>/...       (game payloads, eXoDOS-shaped)
+        <view-root>/...           (mymenu_mode only)
+      media/
+        cd/<dosname>/<image>.{cue,chd,iso,img,bin}
+        floppy/<dosname>/<image>.img
+        bootdisk/<dosname>/<image>.img
+    ```
+    `vhd-root/` is the ONLY thing fed to dosforge. `media/` stays next to the VHD on MiSTer SD card; the generated AUTORUN.BAT lines reference `/cd/<dosname>/…`, `/floppy/<dosname>/…`, `/bootdisk/<dosname>/…` paths relative to the MiSTer external mount point. Nothing in `media/` ever enters the VHD image. The converter can produce this layout even when dosforge isn't installed yet — useful for inspection and incremental testing.
 8. **DOS version auto-rule (TIGHTENED).** Default `msdos622` (or `freedos` if that's what the user-supplied dosassets contain); promote to `pcdos71` (FAT32) when ANY of the following thresholds are exceeded:
    - staged C:\ payload size > ~1.9 GiB, OR
    - estimated FAT16 root-directory entries > ~480 (LFN consumes ~1 slot per 13 chars + 1 for the 8.3 alias, and we cap root at 512 with safety margin), OR
@@ -283,6 +301,68 @@ The order of A1-A10 below reflects dependency: spikes that gate later design dec
   6. **AUTOMATION_RULES.md** (open `ExoDOSConverter/AUTOMATION_RULES.md` after A10): each rule has trigger/input/output/citation; spot-check 3 random rules against source.
 
   **Outcomes:** green light (proceed to Phase B) | adjustments (update plan + re-present) | architectural change (Rev 5 plan).
+
+### Test-Build Loop — t1 baseline (COMPLETE 2026-06-03)
+
+Run the EXISTING ExoDOSConverter against the locked 5-game pack to capture
+the BEFORE shape we'll compare future builds against. Headless invocation via
+`baseline/runner.py` (drives `ExoAppState` directly).
+
+**Pack:** Prince89, CKeen4, DOOM, WC, 7thguest (see Architectural Decision #12 R-CPU — all confirmed 486-safe).
+**Run time:** 19 seconds (zips already present locally; no downloads).
+**Output location:** `C:\Projects\ExoDosToolkit\out\baseline-001\` (raw)
++ `out/baseline-001-reshaped/` (vhd-root + media split via `baseline/reshape.py`).
+
+**Baseline layout produced by existing converter:**
+```
+out/baseline-001/
+  games/<Long Title>/             ← 88.6 MB
+    autorun.bat                   ← 2-line wrapper: @echo off + call 1_Start.bat
+    1_Start.bat                   ← real launcher with imgset + cd + call run
+    [game payload files]
+  mymenu/                          ← 18.2 MB (MYMENU.EXE/INI + utils + scrsaver)
+  manuals/                        ← 48.3 MB (5 PDFs)
+  ao486/
+    cd/<dosname>/                 ← 1154.9 MB (the actual CD images)
+    [floppy/, bootdisk/ if needed]
+```
+
+**Reshape into dosforge-ready layout (per Architectural Decision #7a):**
+```
+out/baseline-001-reshaped/
+  vhd-root/    155.1 MB  ← dosforge hydrates this into the VHD
+    games/    88.6 MB
+    manuals/  48.3 MB
+    mymenu/   18.2 MB
+  media/      1154.9 MB  ← stays external on MiSTer SD; NOT in VHD
+    cd/       1154.9 MB (7thguest 1118 MB + WC 37 MB)
+```
+
+**Baseline-shape findings (what the existing converter does well + gaps):**
+1. ✅ Long folder names: `games/Commander Keen 4 - Secret of the Oracle (1991)/` — matches our target shape.
+2. ✅ `autorun.bat` 2-line wrapper convention is exactly what MyMenu expects.
+3. ✅ `1_Start.bat` numbered launcher with `imgset ide10 "/cd/<dosname>/d"` unmount + remount + `pause` + `cd <subdir>` + `call run` — closely matches our planned R1 emission shape.
+4. ✅ CD images live in `ao486/cd/<dosname>/` keyed by short dosname (NOT long title) — keeps short paths for the SD card.
+5. ❌ **Pattern A multi-disc broken**: 7thguest `1_Start.bat` only mounts `t7g1.cue`, not `t7g2.cue`. The existing `imgset` helper doesn't accept multi-image; the planned `imgtry ide10 D "a.chd" "b.chd"` (R1a) fixes this.
+6. ❌ **No `@jchoice` joystick prompt**: not added by the existing converter despite being universal in Top300_updates manual fixes (R2).
+7. ❌ **No view stubs**: existing converter is single-view (just `games/<Long Title>/`). New design adds multi-view stub indirection (Architectural Decision #2) — payload at `C:\GAMES\<dosname>\` plus A-Z and All Games view trees pointing back.
+8. ❌ **No DOS bootstrap files** (CONFIG.SYS / AUTOEXEC.BAT / DOS folder). dosforge will inject these during hydration. Note: AUTOEXEC.BAT to auto-launch MyMenu (or for single_game_mode, to call the game's launcher) must be emitted by the new converter, not relied on from dosforge defaults.
+9. ❌ **MyMenu INI mismatch**: stock `MYMENU.INI` shipped points at `C:\GAMES\`, `C:\APPS\`, `C:\MUSIC\` — only `C:\GAMES\` matches our layout. Need to rewrite `DRV =` lines per pack.
+10. ⚠️ **`(Manually Added Games).zip` and `(Utilities and System Files).zip` are dropped into `games/`** — these are Top300-era helpers; need to evaluate whether to keep, move to `utils/`, or drop.
+
+**Per-game baseline `1_Start.bat` contents (captured for diffing):**
+- `Prince89`: `prince` (one line — direct exe call)
+- `CKeen4`: launcher inlined; no CD, no special handling
+- `DOOM`: `call run` (delegates to eXoDOS-shipped run.bat)
+- `WC`: `imgset ide10 "/cd/WC/d"` + `imgset ide10 "/cd/WC/wc.cue"` + `pause` + `call run`
+- `7thguest`: `imgset ide10 "/cd/7thguest/d"` + `imgset ide10 "/cd/7thguest/t7g1.cue"` + `pause` + `cd t7g` + (echo block about Ctrl-F4) + `pause` + `call run.bat` — **MISSING the t7g2.cue mount**
+
+**Sizing estimate for dosforge VHD (single_game_mode would shrink this):**
+- vhd-root: 155 MB
+- + DOS payload (msdos622): ~1.5 MB
+- + save/scratch buffer (25%): ~39 MB
+- → recommended VHD size: ~200-250 MB (MS-DOS 6.22 FAT16 fine)
+- media/ external on SD: 1155 MB
 
 ### Phase B — Portability cleanups (do not break existing Linux flow)
 - **B1.** Remove hardcoded user paths (`/home/shawn/exodos-build`) and replace with documented env vars / config keys.
