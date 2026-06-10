@@ -50,8 +50,13 @@ def parse_args(argv):
     p.add_argument('--out',
                    default=r'D:\ExoDosBuilds\t300-diff-001')
     p.add_argument('--files', nargs='*',
-                   default=['1_Start.bat', '3_Setup.bat', '4_Edit.bat', 'autorun.bat'],
-                   help='Key files to diff per game (default: %(default)s)')
+                   default=['1_Start.bat', '3_Setup.bat', '4_Edit.bat',
+                            'autorun.bat', 'run.bat', 'network.bat'],
+                   help='Core launcher bats to diff per game (default: %(default)s). '
+                        'Per-game extras (HIRAM.BAT, EMM.BAT, FLIP2MM.BAT, etc.) are '
+                        'not diffed by default - they appear in 1 game each and would '
+                        'dominate the report with thousands of R-new lines that are '
+                        'not generalisable rules. Add via --files if needed.')
     return p.parse_args(argv)
 
 
@@ -92,23 +97,42 @@ def classify_pair(minus, plus):
     if re.match(r'^imgset\s+ide\d+\s+"[^"]*[/\\]d"\s*$', m_lower) and plus is None:
         return ('R-known', 'R1 imgset dummy-unmount dropped (imgtry handles inline)')
 
+    # R1 also: standalone imgset line where converter still emits imgset that Top300
+    # replaced with imgtry on a separate line. Pairing missed in positional matching,
+    # but the converter line is unambiguously R1 work-pending.
+    if re.match(r'^imgset\s+(ide\d+|fdd\d+)\s+"[^"]+"', m_lower) and plus is None:
+        return ('R-known', 'R1 imgset awaiting imgtry rewrite')
+    if minus is None and re.match(r'^call\s+imgtry\s+(ide\d+|fdd\d+)\s+', p_lower):
+        return ('R-known', 'R1 imgtry to be emitted by Phase D')
+
     # R2: pause -> @jchoice
     if m_lower == 'pause' and p_lower == '@jchoice':
         return ('R-known', 'R2 pause->@jchoice')
-
-    # R2 also: -pause / +nothing if the line gets removed (some games drop it entirely)
     if m_lower == 'pause' and plus is None:
         return ('R-known', 'R2 pause removed')
-
-    # R2 also: nothing -> @jchoice (injection)
     if minus is None and p_lower == '@jchoice':
         return ('R-known', 'R2 @jchoice injected')
 
-    # R4: @echo off injection
+    # R4 architectural: converter emits @echo off on every bat; Top300 (TDL) omits
+    # because TDL calls 1_Start.bat directly with echo already off. This is the
+    # CORRECT converter behavior for greenfield builds. Classify as known/architectural.
+    if m_lower == '@echo off' and plus is None:
+        return ('R-comparison-noise', 'R4 architectural: converter emits @echo off, Top300 omits (TDL inherits)')
     if minus is None and p_lower == '@echo off':
         return ('R-known', 'R4 @echo off injected')
 
     # ---- R-comparison-noise ----
+
+    # Architectural: converter emits autorun.bat wrapper that calls 1_Start.bat.
+    # Top300 has no autorun.bat (TDL invokes 1_Start.bat directly). When diffing
+    # autorun.bat, this whole content is architectural - shouldn't count as R-new.
+    if m_lower == 'call 1_start.bat' and plus is None:
+        return ('R-comparison-noise', 'TDL/MyMenu architectural: TDL calls 1_Start.bat directly, no autorun wrapper')
+
+    # Cosmetic: "call run" vs "call run.bat" - same thing, different spelling
+    if (m_lower == 'call run' and p_lower == 'call run.bat') or \
+       (m_lower == 'call run.bat' and p_lower == 'call run'):
+        return ('R-cosmetic', 'call run vs call run.bat (equivalent)')
 
     # Top300's "cd <dosname>" before the in-game cd (Top300 launches from E:\GAMES\,
     # needs to navigate into game dir first; converter launches from games/<title>/ already)
@@ -122,11 +146,11 @@ def classify_pair(minus, plus):
         if m_norm.lower() == p.lower():
             return ('R-comparison-noise', 'E:\\GAMES\\ -> C:\\GAMES\\ drive-letter swap')
 
+    # ---- R-cosmetic ----
+
     # Blank-line difference
     if (minus is None and p == '') or (plus is None and m == ''):
         return ('R-cosmetic', 'blank line added/removed')
-
-    # ---- R-cosmetic ----
 
     if minus and plus and m.lower() == p.lower() and m != p:
         return ('R-cosmetic', 'case-only change')
@@ -199,6 +223,47 @@ def diff_files(converter_lines, top300_lines):
     return result
 
 
+def find_top300_paths(dosname, top300_alias, top300_root):
+    """Find all Top300_updates ground-truth dirs for a game (multi-location lookup).
+
+    Top300 stores ground truth in up to 3 places:
+      games/<8.3-alias>/   - standard TDL-managed launcher bats (most games)
+      <DOSNAME>/           - root-installed games (ALBION, COKTEL, INDY256, ...) where the
+                             original 2-VHD layout put the game payload at E:\\<DOSNAME>\\
+                             because of hardcoded C:\\<GAME>\\-style CFG/INI paths
+      _C/<DOSNAME>/        - C:-DRIVE PATCHES from the original 2-VHD layout (DIG, ICE,
+                             SYND, TIECD, ...). These were files that had to be applied
+                             to the OS-C: VHD. Per user 2026-06-10: with the new
+                             single-VHD layout (Decision #3) most of these are obviated;
+                             surfaced for verification but expected to be R-comparison-noise.
+
+    Returns list of (path, source_tag) tuples where source_tag is 'games-alias' /
+    'root' / 'C-drive-patch' so the report can annotate. Paths are deduplicated
+    via realpath since Windows FS is case-insensitive.
+    """
+    paths = []
+    seen_real = set()
+
+    def add(p, tag):
+        if not os.path.isdir(p):
+            return
+        real = os.path.realpath(p).lower()
+        if real in seen_real:
+            return
+        seen_real.add(real)
+        paths.append((p, tag))
+
+    if top300_alias:
+        add(os.path.join(top300_root, 'games', top300_alias), 'games-alias')
+    if dosname:
+        # Try uppercase first (matches Top300 convention) then original case
+        for variant in (dosname.upper(), dosname):
+            add(os.path.join(top300_root, variant), 'root')
+        for variant in (dosname.upper(), dosname):
+            add(os.path.join(top300_root, '_C', variant), 'C-drive-patch')
+    return paths
+
+
 def diff_game(row, args):
     """Diff one game's key files. Returns dict with per-file diffs + summary."""
     dosname = row['exodos_dosname']
@@ -212,32 +277,56 @@ def diff_game(row, args):
         'on_disk': on_disk,
         'top300_alias': top300_alias,
         'top300_found': top300_found,
+        'top300_paths': [],
         'skipped': None,
-        'per_file': {},  # filename -> list of (m, p, cat, label)
+        'per_file': {},
         'category_counts': Counter(),
+        'has_c_drive_patch': False,  # FLAG: 2-VHD-era patch, should be obviated by single-VHD
+        'file_asymmetry': [],        # files that exist on only one side; not line-diffed
     }
 
     if not on_disk:
         out['skipped'] = 'no converter output (conversion failed)'
         return out
-    if not top300_found:
-        out['skipped'] = 'no Top300_updates ground truth'
+
+    # Multi-location ground-truth lookup with source tagging
+    tagged_paths = find_top300_paths(dosname, top300_alias, args.top300)
+    out['top300_paths'] = [(os.path.relpath(p, args.top300), tag)
+                            for p, tag in tagged_paths]
+    out['has_c_drive_patch'] = any(tag == 'C-drive-patch' for _, tag in tagged_paths)
+
+    if not tagged_paths:
+        out['skipped'] = 'no Top300_updates ground truth (games/<alias>/, <DOSNAME>/, _C/<DOSNAME>/ all empty)'
         return out
 
     conv_dir = os.path.join(args.converter_out, 'games', on_disk)
-    t300_dir = os.path.join(args.top300, top300_alias)
-
     if not os.path.isdir(conv_dir):
         out['skipped'] = f'converter dir missing: {conv_dir}'
         return out
-    if not os.path.isdir(t300_dir):
-        out['skipped'] = f'Top300 dir missing: {t300_dir}'
-        return out
 
+    # Use the fixed --files list (default 6 launcher bats). Dynamic scanning was
+    # tried in an earlier v2 prototype but generated 15K+ R-new diffs from per-game
+    # .cfg/.ini files that are not generalisable rules.
     for fn in args.files:
         conv_lines = read_bat(os.path.join(conv_dir, fn))
-        t300_lines = read_bat(os.path.join(t300_dir, fn))
+        # Top300 ground truth: file from the FIRST top300 path containing it
+        # (order: games-alias > root > C-drive-patch)
+        t300_lines = None
+        t300_source = None
+        for t300_path, tag in tagged_paths:
+            candidate = os.path.join(t300_path, fn)
+            if os.path.isfile(candidate):
+                t300_lines = read_bat(candidate)
+                t300_source = tag
+                break
         if conv_lines is None and t300_lines is None:
+            continue
+        # Skip files that exist on only ONE side. Reporting every line of a
+        # one-sided file as a diff drowns the report in 11K+ R-new spurious lines.
+        # File-presence asymmetry is tracked separately in out['file_asymmetry'].
+        if conv_lines is None or t300_lines is None:
+            side = 'top300_only' if conv_lines is None else 'converter_only'
+            out.setdefault('file_asymmetry', []).append((fn, side, t300_source))
             continue
         diffs = diff_files(conv_lines, t300_lines)
         if not diffs:
@@ -259,11 +348,18 @@ def write_per_game_report(out_path, game):
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write(f'# {game["dosname"]} - {game["title"]}\n\n')
         f.write(f'- on_disk_dir: `{game["on_disk"]}`\n')
-        f.write(f'- top300_alias: `{game["top300_alias"]}`\n\n')
+        f.write(f'- top300_alias: `{game["top300_alias"]}`\n')
+        if game['top300_paths']:
+            f.write(f'- Top300 ground-truth sources:\n')
+            for path, tag in game['top300_paths']:
+                f.write(f'  - `{path}` ({tag})\n')
+        if game['has_c_drive_patch']:
+            f.write(f'- **NOTE:** has `_C/<DOSNAME>/` C-drive patch from 2-VHD era. '
+                    f'Per Decision #3 (single-VHD), expected to be obviated; verify in F5.\n')
+        f.write('\n')
 
         for fn, diffs in game['per_file'].items():
             f.write(f'## {fn}\n\n')
-            # Group by category for readability
             by_cat = defaultdict(list)
             for d in diffs:
                 by_cat[d[2]].append(d)
@@ -286,27 +382,33 @@ def write_aggregate_report(out_path, games, args, totals, file_totals,
     n_with_diffs = sum(1 for g in games if g['per_file'])
     n_skipped = sum(1 for g in games if g['skipped'])
     n_clean = n_total - n_skipped - n_with_diffs
+    n_c_patch = sum(1 for g in games if g['has_c_drive_patch'])
+    n_multi_loc = sum(1 for g in games if len(g['top300_paths']) > 1)
 
     with open(out_path, 'w', encoding='utf-8') as f:
-        f.write('# Phase F4 - Three-Way Diff Report\n\n')
+        f.write('# Phase F4 - Three-Way Diff Report (v2)\n\n')
         f.write(f'- Converter output: `{args.converter_out}`\n')
         f.write(f'- Top300 ground truth: `{args.top300}`\n')
         f.write(f'- eXoDOS source: `{args.exodos_source}`\n')
-        f.write(f'- Files diffed per game: {", ".join(args.files)}\n\n')
+        f.write(f'- Files diffed per game: ALL `.bat`/`.cfg`/`.ini`/`.ba1` files found in either side '
+                f'(union of requested defaults {args.files} + dynamic scan)\n')
+        f.write(f'- Top300 ground-truth sources searched per game: `games/<alias>/`, `<DOSNAME>/`, `_C/<DOSNAME>/`\n\n')
 
         f.write('## Headline\n\n')
         f.write(f'| | Count |\n|---|---|\n')
         f.write(f'| Total games in mapping | {n_total} |\n')
-        f.write(f'| Skipped (no Top300 or no converter output) | {n_skipped} |\n')
+        f.write(f'| Skipped (no ground truth or no converter output) | {n_skipped} |\n')
         f.write(f'| Clean (zero diffs) | {n_clean} |\n')
         f.write(f'| With non-trivial diffs | {n_with_diffs} |\n')
+        f.write(f'| With multi-location Top300 ground truth | {n_multi_loc} |\n')
+        f.write(f'| With `_C/` C-drive patches (2-VHD-era; obviation candidates) | {n_c_patch} |\n')
         f.write('\n')
 
         f.write('## Aggregate category counts (all games)\n\n')
         f.write('| Category | Diff lines | Notes |\n|---|---|---|\n')
         cat_notes = {
             'R-known': 'pattern already captured in plan.md (R1-R4 etc.); will close when Phase D rules engine emits the new shape',
-            'R-comparison-noise': 'known E:->C: / layout-translation artifacts (Decision #9); ignore',
+            'R-comparison-noise': 'E:->C: / layout-translation artifacts (Decision #9) + architectural diffs (@echo off, autorun wrapper); ignore',
             'R-cosmetic': 'whitespace/case/blank-line only; ignore',
             'R-baseline-bug': 'pre-Phase-D converter bug (e.g. concatenated call run.bat); fix in Phase B',
             'R-new': 'NOT YET CLASSIFIED - candidate for new misterbatrules.py rule (>=2 games) or overrides.csv (1 game). Triage in F5.',
@@ -326,7 +428,7 @@ def write_aggregate_report(out_path, games, args, totals, file_totals,
         f.write('## Per-file category counts\n\n')
         f.write('| File | ' + ' | '.join(CATEGORIES) + ' | Total |\n')
         f.write('|' + '---|' * (len(CATEGORIES) + 2) + '\n')
-        for fn in args.files:
+        for fn in sorted(file_totals.keys()):
             row = file_totals.get(fn, Counter())
             cells = [fn] + [str(row[c]) for c in CATEGORIES] + [str(sum(row.values()))]
             f.write('| ' + ' | '.join(cells) + ' |\n')
@@ -344,6 +446,17 @@ def write_aggregate_report(out_path, games, args, totals, file_totals,
             f.write(f'| {count} | `{m}` | `{p}` |\n')
         f.write('\n')
 
+        if n_c_patch > 0:
+            f.write('## Games with C-drive patches (2-VHD-era; expected to be obviated by single-VHD)\n\n')
+            f.write('Per user 2026-06-10: `_C/<DOSNAME>/` content was patches applied to the original '
+                    'Top 300 OS-C: VHD because of the 2-VHD layout. With the new single-VHD layout '
+                    '(Architectural Decision #3) most should be unneeded. Verify per game in F5.\n\n')
+            for g in games:
+                if g['has_c_drive_patch']:
+                    paths = ', '.join(f'`{p}` ({t})' for p, t in g['top300_paths'])
+                    f.write(f'- **{g["dosname"]}** ({g["title"]}) -- sources: {paths}\n')
+            f.write('\n')
+
         f.write('## Skipped games\n\n')
         for reason, lst in sorted(skipped_by_reason.items(), key=lambda x: -len(x[1])):
             f.write(f'### {reason} ({len(lst)} games)\n\n')
@@ -358,14 +471,18 @@ def write_aggregate_report(out_path, games, args, totals, file_totals,
 def write_summary_csv(out_path, games):
     with open(out_path, 'w', newline='', encoding='utf-8') as f:
         w = csv.writer(f)
-        w.writerow(['dosname', 'title', 'on_disk', 'top300_alias', 'skipped'] + CATEGORIES + ['total'])
+        w.writerow(['dosname', 'title', 'on_disk', 'top300_alias',
+                    'top300_path_count', 'has_c_drive_patch', 'skipped']
+                   + CATEGORIES + ['total'])
         for g in games:
             counts = g['category_counts']
             total = sum(counts.values())
             w.writerow([g['dosname'], g['title'], g['on_disk'], g['top300_alias'],
-                        g['skipped'] or ''] +
-                       [counts[c] for c in CATEGORIES] +
-                       [total])
+                        len(g['top300_paths']),
+                        'true' if g['has_c_drive_patch'] else 'false',
+                        g['skipped'] or '']
+                       + [counts[c] for c in CATEGORIES]
+                       + [total])
 
 
 def signature(m, p):

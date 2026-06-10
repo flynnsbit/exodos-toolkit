@@ -43,8 +43,8 @@ def parse_args(argv):
                    default=r'D:\ExoDosBuilds\Top300Games-tdl',
                    help='Path to F2 converter output root (default: %(default)s)')
     p.add_argument('--top300-updates',
-                   default=os.path.join(DEFAULT_REPO_ROOT, 'Top300_updates', 'games'),
-                   help='Path to Top300_updates/games directory (default: %(default)s)')
+                   default=os.path.join(DEFAULT_REPO_ROOT, 'Top300_updates'),
+                   help='Path to Top300_updates repo root (default: %(default)s)')
     p.add_argument('--exodos',
                    default=r'G:\eXoDOS',
                    help='Path to eXoDOS collection root (default: %(default)s)')
@@ -124,18 +124,70 @@ def copytree_safe(src, dst, log):
     log(f'  copied {src} -> {dst}')
 
 
-def extract_top300_updates(top300_games, out_dir, log):
-    """F3a: copy Top300_updates/games/* -> out_dir/top300_updates/*"""
+def extract_top300_updates(top300_root, out_dir, log):
+    """F3a: copy ground-truth subtrees from Top300_updates -> out_dir/top300_updates/.
+
+    Preserves the original tree layout so multi-location lookup (games/<alias>/,
+    <DOSNAME>/, _C/<DOSNAME>/) works correctly in the F4 diff harness.
+
+    Copies only the per-game ground-truth subtrees; skips utility/system trees
+    (PLAYERS/, utils/, scrsaver/, GAMEANSI/, MYMENU/, _mister/) and root-level
+    TDL infrastructure files (TDL.EXE, HANDLERS.INI, TDLEXEC.BAT, etc.).
+    """
     target = os.path.join(out_dir, 'top300_updates')
-    log(f'F3a: copying Top300_updates/games -> {target}')
-    if not os.path.isdir(top300_games):
-        log(f'  ERROR: source not found: {top300_games}')
+    log(f'F3a: copying Top300_updates ground-truth subtrees -> {target}')
+    if not os.path.isdir(top300_root):
+        log(f'  ERROR: source not found: {top300_root}')
         return 0
-    copytree_safe(top300_games, target, log)
-    count = len([d for d in os.listdir(target)
-                 if os.path.isdir(os.path.join(target, d))])
-    log(f'  -> {count} game/helper dirs staged')
-    return count
+
+    if os.path.exists(target):
+        shutil.rmtree(target)
+    os.makedirs(target)
+
+    # Per A6 inventory + 2026-06-10 verification: these are the root-installed game
+    # dirs in Top300_updates root that the original 2-VHD layout put outside games/
+    # (because of hardcoded C:\<GAME>\ install paths). Per Decision #10 these are
+    # expected to flatten under games/ on the new single-VHD; the ground-truth still
+    # documents what fixes Top300 applied.
+    ROOT_INSTALLED_DIRS = {'ALBION', 'COKTEL', 'INDY256', 'SCREAMER', 'SDD',
+                            'T7G', 'THEME.CD', 'TIM2'}
+
+    copied = 0
+
+    # 1. games/ subtree (the bulk; per-game TDL launcher bats)
+    games_src = os.path.join(top300_root, 'games')
+    if os.path.isdir(games_src):
+        games_dst = os.path.join(target, 'games')
+        shutil.copytree(games_src, games_dst)
+        n = len([d for d in os.listdir(games_dst)
+                 if os.path.isdir(os.path.join(games_dst, d))])
+        log(f'  copied games/ ({n} game/helper dirs)')
+        copied += n
+
+    # 2. _C/ subtree (C-drive patches from 2-VHD era; per user 2026-06-10 expected
+    #    to be obviated by single-VHD layout but still relevant ground truth)
+    c_src = os.path.join(top300_root, '_C')
+    if os.path.isdir(c_src):
+        c_dst = os.path.join(target, '_C')
+        shutil.copytree(c_src, c_dst)
+        n = len([d for d in os.listdir(c_dst)
+                 if os.path.isdir(os.path.join(c_dst, d))])
+        log(f'  copied _C/ ({n} subdirs)')
+
+    # 3. Root-installed game dirs (8 visible at Top300_updates root per A6)
+    n_root = 0
+    for name in os.listdir(top300_root):
+        if name not in ROOT_INSTALLED_DIRS:
+            continue
+        src = os.path.join(top300_root, name)
+        if not os.path.isdir(src):
+            continue
+        shutil.copytree(src, os.path.join(target, name))
+        n_root += 1
+    log(f'  copied {n_root} root-installed game dirs '
+        f'(ALBION, COKTEL, INDY256, SCREAMER, SDD, T7G, THEME.CD, TIM2 subset)')
+
+    return copied + n_root
 
 
 def extract_exodos_source(attempts, exodos_root, out_dir, log):
@@ -194,12 +246,14 @@ def build_mapping_csv(attempts, disk_titles, top300_dir, out_dir, log):
     csv_path = os.path.join(out_dir, 'mapping.csv')
     log(f'F3d: generating {csv_path}')
 
-    # Index top300_updates dir names (case-insensitive)
+    # Index top300_updates dir names (case-insensitive) from games/ subdir.
+    # Multi-location lookup (root-installed dirs, _C/) is handled by the F4 diff harness;
+    # mapping.csv just tracks the games/<alias>/ match status.
     top300_set = set()
-    top300_path = os.path.join(out_dir, 'top300_updates')
-    if os.path.isdir(top300_path):
-        top300_set = {d.upper() for d in os.listdir(top300_path)
-                      if os.path.isdir(os.path.join(top300_path, d))}
+    top300_games_path = os.path.join(out_dir, 'top300_updates', 'games')
+    if os.path.isdir(top300_games_path):
+        top300_set = {d.upper() for d in os.listdir(top300_games_path)
+                      if os.path.isdir(os.path.join(top300_games_path, d))}
 
     # Build long-title -> on-disk-dir lookup
     # Sanitization the converter applies: ":" -> " -", "!" -> drop, "*" -> "_", "/" -> "-"

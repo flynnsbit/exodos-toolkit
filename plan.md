@@ -489,46 +489,54 @@ Premise: the existing converter (pre-Phase-D) plus the original Top 300 manual f
   - **F3c (original VHD) DEFERRED** — A5/A6 mining already showed the original VHD is 44%-identical to Top300_updates with only R1 (imgset→imgtry) and R2 (pause→@jchoice) as universal VHD-only patterns, both already captured as rules. Re-extracting all per-game bats from the VHD adds limited signal beyond Top300_updates. Will revisit if F4 surfaces ground-truth gaps.
   - **F3d (mapping.csv) ✅** — `baseline/ground-truth/mapping.csv` (~35 KB, 294 rows). Columns: `pack_idx, exodos_dosname, metadata_title, sanitized_title, on_disk_dir, top300_alias, top300_found, notes`. Auto-mapped 293/294 to on-disk converter output (WC2DLX failed conversion per `f5-wc2dlx-override`) and 275/294 (93.5%) to Top300_updates dirs. Of the 19 Top300 misses, ~13 are genuinely missing from Top300_updates (matching T300.txt's `[MISSING or REMOVED]` set — Deadline, all 3 FIFAs, The Horde, Network Q RAC, PGA Tour 96, Trog!, XCOM-Apocalypse, Dark Sun 1) and ~6 are series-disambiguation patterns (Sid Meier's trio aliases to `SIDMEIER` but Top300 uses different scheme, etc.) — both groups F4 handles gracefully (game just lacks a Top300 reference).
   - **Extractor:** `baseline/extract_ground_truth.py` — re-runnable; argparse with `--log`/`--converter-out`/`--top300-updates`/`--exodos`/`--out`; the 8.3 alias generator is `re.sub(r"[^A-Za-z0-9\-]", '', name)[:8].upper()` verified against THE7THGU, BRIX1992, 1830-RAI, ARTMANSG, GHOSTSNG, COSMOSCO, FALCON30, FUZZYSWO, TORINSPA samples.
-- **F4. Three-way diff harness `baseline/diff_t300.py`.** ✅ COMPLETE v1 (2026-06-10). 510 LoC Python; argparse with `--mapping`/`--converter-out`/`--top300`/`--exodos-source`/`--out`/`--files`. Per game:
-  - Reads converter `1_Start.bat`/`3_Setup.bat`/`4_Edit.bat`/`autorun.bat` and Top300_updates equivalents
-  - `difflib.SequenceMatcher` for diff blocks, paired positionally within each diff hunk
-  - Classifies each (minus, plus) pair via cascading rules into one of:
-    `R-known`, `R-new`, `R-game-specific`, `R-baseline-bug`, `R-cosmetic`, `R-comparison-noise`
-  - Aggregates patterns via signature normalisation (strings -> `"<STR>"`, numbers -> `<NUM>`, IDE/FDD -> `ide<N>`/`fdd<N>`) so "imgset ide10 ... 7thguest" and "imgset ide11 ... DOOM" collapse to one R-new pattern
+- **F4. Three-way diff harness `baseline/diff_t300.py`.** ✅ COMPLETE through v2 (2026-06-10). 580 LoC Python; argparse with `--mapping`/`--converter-out`/`--top300`/`--exodos-source`/`--out`/`--files`. Per game:
+  - **Multi-location ground-truth lookup** (v2): searches `<top300>/games/<alias>/`, `<top300>/<DOSNAME>/` (root-installed games per A6), and `<top300>/_C/<DOSNAME>/` (C-drive patches from 2-VHD era). Case-insensitive on Windows, deduplicated by `realpath`.
+  - **File-asymmetry filter** (v2): files existing on only ONE side are tracked in `file_asymmetry` but NOT line-diffed (otherwise every line of a one-sided file shows as R-new — drowned v2 prototype with 11K+ spurious lines).
+  - Reads converter + Top300 launcher bats (`1_Start.bat`, `3_Setup.bat`, `4_Edit.bat`, `autorun.bat`, `run.bat`, `network.bat`)
+  - `difflib.SequenceMatcher` for diff blocks, paired positionally within each hunk
+  - **Classifier v2** cascading rules into 6 categories: `R-known`, `R-comparison-noise`, `R-cosmetic`, `R-baseline-bug`, `R-new`, `R-game-specific`
+    - v2 reclassifications: `-@echo off / nothing` → `R-comparison-noise` (R4 architectural: converter emits @echo off, Top300 omits because TDL inherits); `-call 1_Start.bat / nothing` → `R-comparison-noise` (TDL/MyMenu architectural); `call run` ↔ `call run.bat` → `R-cosmetic` (equivalent); unpaired imgset lines (no matching imgtry in same hunk position) → `R-known` "imgset awaiting imgtry rewrite"
+  - Pattern signature normalisation (strings→`<STR>`, numbers→`<NUM>`, IDE/FDD slot indexes) to aggregate similar diffs across games
   - R-new patterns appearing in only 1 game post-aggregation auto-promote to R-game-specific (overrides.csv candidates)
+  - **`_C/` C-drive-patch tracking** (v2): per user 2026-06-10, Top300's `_C/<DOSNAME>/` subdirs were patches that had to apply to the original 2-VHD OS-C: VHD. With Decision #3 single-VHD layout, most are expected to be obviated. v2 reports flag games with these patches for per-game verification in F5. (For the 294-game Top300 sample: 0 games hit a `_C/` patch path — the `_C/` subdirs in Top300_updates use Top300-internal identifiers like DIG/ICE/SYND/TIECD that don't match eXoDOS dosnames directly; a Top300→eXoDOS dosname alias table would be needed to surface these and is tracked separately if F5 needs it.)
   - Outputs: `<out>/report.md` (aggregate), `<out>/summary.csv` (per-game counts for F5 progress tracking), `<out>/per-game/<dosname>.md` per game with non-trivial diffs
 
-  **v1 baseline run results** (`D:\ExoDosBuilds\t300-diff-001\`):
+  **v1 baseline run results** (`baseline/diff-reports/t300-baseline-v1-{report.md,summary.csv}`):
   | Metric | Count |
   |---|---|
   | Games in mapping | 294 |
   | Skipped (no Top300 ground truth or no converter output) | 20 |
-  | Clean (zero diffs) | 0 |
   | With non-trivial diffs | 274 |
-  | Total diff lines | 2150 |
-  | R-known | 551 (pre-captured R1/R2/R4 patterns; will go to 0 when Phase D emits new shape) |
-  | R-comparison-noise | 468 (E:->C: drive-letter swap + layout artifacts; Decision #9) |
+  | R-known | 551 |
+  | R-comparison-noise | 468 |
   | R-cosmetic | 39 |
-  | R-baseline-bug | 0 |
-  | **R-new** | **870 (56 distinct patterns >=2 games)** = Phase D5 rule candidates |
-  | **R-game-specific** | **222 (222 distinct, 1 game each)** = overrides.csv candidates |
+  | R-new | 870 (56 distinct patterns) |
+  | R-game-specific | 222 (222 distinct) |
 
-  **Top R-new pattern frequency** (full list in `report.md`):
-  - 274 games: converter's `@echo off` on every bat (Top300 omits) — actually R4-architectural, classifier-v2 will reclassify to R-comparison-noise
-  - 274 games: converter's `call 1_Start.bat` in `autorun.bat` (Top300 has no autorun wrapper because TDL calls 1_Start.bat directly) — architectural, classifier-v2 -> R-comparison-noise
-  - 103 games: unpaired `imgset` lines (R1 patterns where positional pairing failed) — classifier-v2 should re-pair adjacent imgset/imgtry across blank lines
-  - 16 games: `imgset .../d` dummy unmount paired with `@echo off` (false pairing) — classifier-v2 should not pair unrelated lines
-  - 12 games: Top300 calls `call run` while converter uses `call run.bat` (cosmetic difference)
-  - 7 games: ST25-pattern CHD fallback (imgtry pattern for Star Trek 25th)
-  - 6 games: floppy mounts (`imgset fdd0 "/floppy/<dosname>/disk1.ima"` unpaired)
-  - 5 games: `:menu` + `jchoice /C:12345 /N Please Choose:` pattern (multi-choice sound config picker) -- GENUINE R-new RULE CANDIDATE
-  - 4 games: `cd\` (return to root before launcher) -- possible R-new
-  - 3+ games: KQ series sound-card jchoice prompts ("echo Press 3 to Quit", "if errorlevel = N goto X")
-  - Long tail of game-specific patterns
+  **v2 baseline run results** (`baseline/diff-reports/t300-baseline-v2-{report.md,summary.csv}`):
+  | Metric | v1 | v2 | Change |
+  |---|---|---|---|
+  | R-known | 551 | **581** | +30 (more imgset patterns caught) |
+  | R-comparison-noise | 468 | 468 | (unchanged - existing rules still cover) |
+  | R-cosmetic | 39 | 39 | unchanged |
+  | **R-new** | **870** | **287** | **-583 (-67%)** -- classifier-v2 + file-asymmetry filter |
+  | R-game-specific | 222 | 222 | unchanged |
+  | R-new distinct patterns | 56 | **50** | tighter, less noise |
 
-  **Classifier v2 todo** (`f4-classifier-v2`): re-pair adjacent diff lines across blank-line gaps within a hunk; reclassify `@echo off`/`call 1_Start.bat`/`call run` vs `call run.bat` removals as R-comparison-noise; collapse `imgset .../d` dummy unmounts with their following imgset->imgtry pair. Expected impact: R-new drops from 870 to ~200-300, exposing the real Phase D5 rule candidates more clearly.
+  **Top R-new patterns remaining in v2** (Phase D5 rule candidates):
+  - 85 games: unpaired imgset lines (R1 patterns where the imgtry line is on a non-adjacent line in the diff hunk -- classifier-v3 could re-pair across blank-line gaps)
+  - 22 games: `(nothing)` → `echo.` (blank-for-visual; minor R-cosmetic candidate)
+  - 16 games: `imgset .../d` dummy unmount false-paired with `@echo off` (pairing-quality issue, not a real rule)
+  - 12+11 games: `call run` ↔ `call run.bat` unpaired-within-hunk swaps (cosmetic-equivalent)
+  - **5 games:** `:menu` + `jchoice /C:12345 /N Please Choose:` + `if errorlevel = N goto X` + `:fdoom` / `:doom` / `:quit` -- GENUINE R5 RULE CANDIDATE: multi-choice sound config picker pattern (e.g. Doom variants picking fast/standard/quit)
+  - 4 games: `cd\` (return to root)
+  - 4 games: Wizardry-pattern (`call run.bat` → `cd wizar1`)
 
-  **`4_Edit.bat` confirmed 0 diffs across all games** -- validates A6 finding that this file is universally unchanged.
+  **F3 + F4 v2 togther fully restructured Top300_updates ground truth** to preserve `games/<alias>/` + `_C/` + 8 root-installed game dirs (ALBION, COKTEL, INDY256, SCREAMER, SDD, T7G, THEME.CD, TIM2) so the multi-location lookup works. Total ground-truth size: ~14 MB (vs 13 MB in F3 v1).
+
+  **Classifier v3 todo** (`f4-classifier-v3`): re-pair imgset/imgtry across blank-line gaps within hunks (catches the 85 unpaired imgset lines); detect false `imgset .../d` ↔ `@echo off` pairings (16 lines). Expected impact: R-new drops from 287 → ~100 actual rule candidates.
+
+  **`4_Edit.bat` confirmed 0 diffs across all 294 games** -- validates A6 finding that this file is universally unchanged.
 - **F5. Iterate rules.** Phase D's `misterbatrules.py` + `data/mister/overrides.csv` are extended driven by F4's R-new and R-game-specific buckets. Re-run F2+F4 after each rule batch. **Success criterion: zero R-new and zero un-overridden R-game-specific diffs across all 300 games.** R-cosmetic and R-comparison-noise allowed.
 - **F6. Generality re-proof on Top500.** Same engine, no Phase-D-or-F changes, against `Top300_updates/_mister/_Packlists/Top500.lst` → `D:\ExoDosBuilds\t500-pack-001\`. **Zero per-game intervention allowed.** Any conversion failure here gets either a new rule (if generalisable, ≥2 games could benefit) or an overrides.csv row (truly per-game). The number of overrides added during F6 is the **non-generality count** — should be <5% of pack size to declare automation generic.
 - **F7. MyMenu mode smoke validation.** Re-run F2 on a 20-game subset of `Top300Games.lst` in MyMenu mode → `D:\ExoDosBuilds\t300-mymenu-smoke-001\`. Verify view stubs render correctly, `README.ANS` previews in MyMenu, LFN folder names display. NOT a regression diff — just confirmation that the launcher-agnostic rules engine produces working MyMenu output too.
