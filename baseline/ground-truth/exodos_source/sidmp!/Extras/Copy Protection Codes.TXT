@@ -1,0 +1,86 @@
+The Treasure Fleet:                           The Silver Train:
+
+in 1560                                       in 1560
+
+Cumana - early October                        Cumana - early April
+Puerto Cabello - late October                 Borburata - late April
+Maracaibo - early November                    Puerto Cabello - early May
+Rio de la Hacha - late November               Coro - late May
+Nombre de Dios - early December               Gibraltar - early June
+Cartagena - late December                     Maracaibo - late June
+Campeche - late January                       Rio de la Hacha - early July
+Vera Cruz - early February                    Santa Marta - late July
+Havana - early March                          Cartagena - early August
+Santiago - late March                         Panama - late August
+Florida Chnl. - late April                    Nombre de Dios - early October
+
+E = early  J = January  F = February  M = March  A = April  Ma = May  
+L = late   Ju = June    Jl = July     Au = August  S = September  
+           O = October  N = November  D = December
+
+in 1600
+
+Cumana - E O                                  St. Thome - E A
+Caracas - L O                                 Cumana - L A
+Maracaibo - E N                               Caracas - E Ma
+Rio de la Hacha - L N                         Puerto Cabello - L Ma
+Santa Marta - E D                             Coro - E Ju
+Puerto Bello - L D                            Gibraltar - L Ju
+Cartagena - E J                               Maracaibo - E Jl
+Campeche - E F                                Rio de la Hacha - L Jl
+Vera Cruz - L F                               Santa Marta - E Au
+Havana - L M                                  Cartagena - L Au
+Florida Chnl. - L A                           Panama - E S
+                                              Puerto Bello - L O
+
+in 1620
+
+Caracas - E S                                 St. Thome - E M
+Maracaibo - L S                               Cumana - L M
+Rio de la Hacha - E O                         Caracas - E A
+Santa Marta - L O                             Puerto Cabello - L A
+Puerto Bello - E N                            Gibraltar - E Ma
+Cartagena - E D                               Maracaibo - L Ma
+Campeche - E J                                Rio de la Hacha - E Ju
+Vera Cruz - L J                               Santa Marta - L Ju
+Havana - L F                                  Cartagena - E Jl
+Florida Chnl. - L M                           Panama - L Jl
+                                              Puerto Bello - E S
+
+in 1640
+
+Caracas - E O                                 Cumana - E A
+Maracaibo - L O                               Caracas - L A
+Rio de la Hacha - E N                         Gibraltar - E Ma
+Santa Marta - L N                             Maracaibo - L Ma
+Puerto Bello - E D                            Rio de la Hacha - E Ju
+Cartagena - E J                               Santa Marta - E Jl
+Campeche - E F                                Cartagena - L Jl
+Vera Cruz - L F                               Panama - L Au
+Havana - L M                                  Puerto Bello - E O
+Florida Chnl. - L A
+
+in 1660
+
+Caracas - E S                                 Cumana - E M
+Maracaibo - L S                               Caracas - L M
+Rio de la Hacha - E O                         Gibraltar - E A
+Santa Marta - L O                             Maracaibo - L A
+Puerto Bello - E N                            Rio de la Hacha - E Ma
+Cartagena - E D                               Santa Marta - E Ju
+Campeche - E J                                Cartagena - L Ju
+Vera Cruz - L J                               Panama - L Jl
+Havana - L F                                  Puerto Bello - E Sept
+Florida Chnl. - L M
+
+in 1680
+
+Caracas - E O                                 Cumana - E A
+Rio de la Hacha - L O                         Caracas - L A
+Santa Marta - E N                             Maracaibo - L Ma
+Puerto Bello - L N                            Rio de la Hacha - L Ju
+Cartagena - L D                               Santa Marta - E Jl
+Campeche - L J                                Cartagena - L Jl
+Vera Cruz - E F                               Panama - L Au
+Havana - E M                                  Puerto Bello - E O
+Florida Chnl. - L A

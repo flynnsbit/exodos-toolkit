@@ -1,0 +1,242 @@
+
+               ***************************************
+               MICROSOFT FLIGHT SIMULATOR  Version 5.1
+                       CARIBBEAN SCENERY ADD-ON
+                      R E L E A S E    N O T E S       
+           
+               ***************************************
+
+ADDITIONAL SITUATIONS
+_______________________________________________________________________
+
+Included with Microsoft Caribbean are four situations that offer scenic
+flights around the Caribbean:  CBN - Miami Beach, CBN - Netherlands
+Antilles, CBN - Sailing at St. Kitts, & CBN - St. George's Harbor.
+There are two more situations that you can use with the adventures
+in the Microsoft Caribbean Scenery Guide: CBN - Cross-Country and CBN -
+Island-Hopping.  You can open these situations by choosing Situations
+from the Options menu, and then choosing the situation you
+want from the list.
+
+
+RUNNING MICROSOFT FLIGHT SIMULATOR FROM WINDOWS 95
+________________________________________________________________________
+
+If you are running Windows 95, refer to the WIN95.TXT file on the 
+Scenery Pack CD-ROM for information on installing Microsoft
+Flight Simulator under Windows 95 and help on properly configuring 
+your system.
+
+CONFIGURING YOUR SYSTEM FOR EXPANDED MEMORY
+________________________________________________________________________
+
+The more expanded memory you have available, the better Microsoft 
+Caribbean performs.  The FSSYSTEM.EXE utility that ships with Microsoft
+Flight Simulator creates a boot disk with the optimum memory 
+configuration for your computer.  For more information on how to use 
+FSSYSTEM.EXE, see Chapter 24 in your Microsoft Flight Simulator Pilot's 
+Handbook.
+
+If you are running Windows 95, refer to the WIN95.TXT file 
+on the Scenery Pack CD-ROM for information on installing Microsoft
+Flight Simulator under Windows 95 and help on properly configuring 
+your system.
+
+
+SCENERY DETAIL
+________________________________________________________________________
+
+Some scenery objects are only visible when you choose higher scenery 
+complexity settings.  These include some hotels, ships, buildings, and
+mountains in various parts of the scenery area.
+Choose a scenery complexity setting of Very Dense in order to see 
+all the mountains in the following areas:
+the U.S. Virgin Islands, the British Virgin Islands, St. Maarten, 
+St. Barthelemy, St. Kitts, Antigua, and Guadeloupe.
+
+To change your scenery complexity settings, choose Scenery Complexity from
+the Scenery menu, and then choose the Normal option (or higher) next to 
+Image Complexity.  All scenery objects are visible when you set Image 
+Complexity to Very Dense.  Note that Very Dense scenery causes reduced 
+performance in some areas.
+
+
+AIRPORTS
+________________________________________________________________________
+
+There are many undocumented airports throughout the Caribbean (mostly
+in the Bahamas). These are all restricted, privately-owned airports
+intended for the owner's use only. Out of respect for privacy, we
+did not document them.  Detailed information on all other airports 
+is listed in your Microsoft Caribbean Scenery Guide.
+
+
+AREAS OF INTEREST IN SCENERY
+________________________________________________________________________
+
+There are many resorts, hotels, factories, ships, and other interesting 
+scenery items waiting for you. Not all of them are listed here. You may 
+need to choose higher scenery complexity settings to see some of the 
+details listed below.
+
+    Antigua and Barbuda
+    _________________
+
+    English Harbour and Fort Berkeley - N17 00 27 x W61 45 49
+
+
+    Bahamas
+    _______
+
+    Cable Beach Resorts - Nassau - N25 04 32 x W77 23 43
+    Cay Sal Bank Lighthouse (Non-Operational) - N23 56 26 x W80 27 17
+    Columbus Discovery Monument - N24 01 05 x W74 31 38
+    Fort Charlotte - Nassau - N25 04 07 x W77 21 07
+    Fort Fincastle - Nassau - N25 03 45 x W77 20 14
+    Freeport Harbor and Refinery - N26 32 16 x W78 46 37
+    Freeport Lighthouse and Resorts - N26 29 57 x W78 39 01
+    Great Isaac Lighthouse - N26 01 56 x W79 05 00
+    Hopetown Lighthouse - N26 34 36 x W76 55 11
+    Paradise Island Lighthouse - N25 05 04 x W77 20 54
+    Paradise Island Resorts - N25 05 01 x W77 18 34
+    Radar Balloon (Grand Bahama) - N26 36 14 x W78 12 14 - 14,000 feet
+    Radar Balloon (Great Exuma) - N23 27 42 x W75 47 26 - 14,000 feet
+    Radar Balloon (Great Inagua) - N21 07 13 x W73 38 54 - 14,000 feet
+    South Riding Rock Lighthouse - N25 14 00 x W79 10 00
+    The Hermitage - N24 17 04 x W75 23 57
+
+
+    Barbados
+    ________
+
+    Bridgetown city and Harbor - N13 05 09 x W59 37 15
+    Harrison Point Lighthouse - N13 17 12 x W59 39 21
+    Ragged Point Lighthouse - N13 11 03 x W59 27 13
+    South Point Lighthouse - N13 02 25 x W59 31 27
+
+
+    British Virgin Islands
+    ______________________
+
+    Sombrero Island Lighthouse - N18 36 15 x W63 25 10
+
+
+    Cuba
+    ____
+
+    Castillo de los Tres Reyes del Morro -  N23 06 23 x W82 15 29
+    Cayo Piedras Lighthouse - N23 13 51 x W81 04 29
+    Cruz del Padre Lighthouse - N23 16 44 x W81 01 57
+    Guantanamo US Navy Base - N19 58 13 x W75 03 58
+    Havana city - N23 05 00 x W82 18 23
+    Jose Marti Revolution Monument - N23 03 50 x W82 18 27
+    Paredon Grande Lighthouse - N22 22 27 x W78 07 08
+    Punta Maternillos Lighthouse - N21 47 40 x W77 13 45
+
+
+    Dominican Republic
+    __________________
+
+    Faro a Colon (Columbus Lighthouse) - N18 27 17 x W69 49 24
+    Santo Domingo city - N18 27 03 x W69 50 40
+
+
+    Florida
+    _______
+
+    Cape Florida Lighthouse - N25 39 16 x W80 09 39
+    Fort Thomas Jefferson - N24 37 52 x W82 52 36
+    Fort Zachary Taylor - N24 33 01 x W81 49 15
+    Joe Robbie Stadium - N25 57 07 x W80 13 04
+    Key West Lighthouse - N24 33 14 x W81 48 47
+    Marathon Lighthouse - N24 41 37 x W81 05 48
+    Miami Beach - N25 47 02 x W80 06 56
+    Miami Downtown - N25 45 15 x W80 11 54
+    Orange Bowl - N25 46 02 x W80 13 24
+    Radar Balloon (Cudjoe Key) - N24 41 58 x W81 30 56 - 14,000 feet
+
+
+    Grenada
+    _______
+
+    Fort George and St. Georges Harbor - N12 03 51 x W61 46 14
+
+
+    Guadeloupe
+    __________
+
+    Pointe-a-Pitre downtown and port - N16 14 31 x W61 33 20
+    Soufriere Volcano - N16 00 58 x W61 40 08
+
+
+    Jamaica
+    _______
+
+    Fort Charles - N17 55 31 x W76 50 32
+    Kingston downtown - N17 57 58 x W76 47 16
+    Kingston Harbor and Refinery - N17 58 23 x W76 49 02
+    Montego Bay Resort area - N18 28 08 x W77 56 27
+    Negril Beach Resort area - N18 12 58 x W78 23 52
+    Ocho Rios Resort area - N18 24 27 x W77 05 41
+
+
+    Martinique
+    __________
+
+    Fort de France and Harbor - N14 34 59 x W61 03 53
+    Pelee Volcano - N14 48 55 x W61 08 43
+    Point Negres Lighthouse - N14 35 01 x W61 05 51
+
+
+    Puerto Rico
+    ___________
+
+    Arecibo radio telescope - N18 21 59 x W66 48 03
+    Cabo Rojo Lighthouse - N17 55 16 x W67 11 18
+    Castillo El Morro - N18 28 40 x W66 08 00
+    Mayaguez city - N18 11 52 x W67 07 28
+    Radar balloon - N17 57 54 x W67 04 47 - 14,000 feet
+    San Juan and Harbor - N18 27 06 x W66 04 51
+
+
+    St. Kitts
+    ________
+
+    Wind Star cruise ship - N17 12 54 x W62 44 58
+
+
+    St. Lucia
+    ________
+
+    Cape Moule a Chique Lighthouse - N13 42 45 x W60 56 24
+    The Pitons - N13 48 50 x W61 04 27
+    Vigie Lighthouse - N14 01 16 x W61 00 40
+
+
+    St. Vincent
+    __________
+
+    Soufriere Volcano - N13 20 35 x W61 10 20
+    Wind Spirit cruise ship - N12 32 00 x W61 27 47
+
+
+    Trinidad and Tobago
+    ___________________
+
+    Port of Spain downtown - N10 38 12 x W61 33 02
+
+
+    US Virgin Islands
+    _________________
+
+    Charlotte Amalie Harbor - N18 20 15 x W64 56 13
+    Virgin Islands National Park - N18 20 46 x W64 42 11
+
+
+    Venezuela
+    _________
+
+    Caracas downtown - N10 30 11 x W66 53 17
+
+
+

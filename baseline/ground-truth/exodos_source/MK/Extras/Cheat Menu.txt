@@ -1,0 +1,23 @@
+Open the setup menu by pressing F10.
+
+Hold down shift while typing DIP.
+
+This pops up a DIP-switch menu which you can alter at will.
+
+Switch 0: Fatalities On/Off
+
+Switch 1: Blood On/Off (must restart game)
+
+Switch 2: Sound and music during attract mode On/Off
+
+Switch 3: Comic Book Offer On/Off
+
+Switch 4: CPU Fatalities On/Off
+
+Switch 5: Freeplay On/Off
+
+Switch 6: Moon silhouettes on the first Pit fight (must restart game)
+
+Switch 7: ???
+
+Switch 8: ???

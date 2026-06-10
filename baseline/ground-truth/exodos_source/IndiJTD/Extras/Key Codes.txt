@@ -1,0 +1,28 @@
+INDIANA JONES
+
+Pages 		Lines		Word			password
+*********************************************************
+1		1		1			indiana
+1		2		2			started
+1		11		1			loading
+1		16		3			program
+1		16		4			should
+1		16		5			load
+1		16		6			normally
+2		8		1			ibm
+2		11		1			computer
+3		6		1			the
+3		9		2			name
+4		3		8			hard
+4		11		7			JONES
+5		2		11			thuggee
+
+
+Function Key:
+
+		F1			toggle  1 or 2 players
+		F2			toggle joystick or keyboard
+		F3			toggle music on or off
+		F4 			quit the game
+		F5			Reboot computer
+

@@ -1,0 +1,2 @@
+cd lemmings
+call run

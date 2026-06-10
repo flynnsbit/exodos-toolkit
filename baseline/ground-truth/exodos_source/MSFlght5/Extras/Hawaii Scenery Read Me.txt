@@ -1,0 +1,395 @@
+
+               ***************************************
+               MICROSOFT FLIGHT SIMULATOR  Version 5.1
+                       HAWAII SCENERY ADD-ON
+                      R E L E A S E    N O T E S       
+              
+               ***************************************
+
+
+    Welcome to the Microsoft Hawaii README file! 
+
+    In addition to all the great resorts, hotels, factories, lighthouses, 
+    and other interesting scenery items that you see in the product, 
+    we are including more detailed scenery lists below, as well as added
+    information on the sailplane ridge-soaring areas and the USS Carl 
+    Vinson aircraft carrier.
+
+    NOTE: There are also some important technical notes at the end of 
+    this document. 
+
+    RUNNING MICROSOFT FLIGHT SIMULATOR FROM WINDOWS 95
+    ________________________________________________________________________
+
+    If you are running Windows 95, refer to the WIN95.TXT file 
+    on the Scenery Pack CD-ROM for information on installing Microsoft
+    Flight Simulator under Windows 95 and help on properly configuring 
+    your system.
+
+    CONFIGURING YOUR SYSTEM FOR EXPANDED MEMORY
+    ________________________________________________________________________
+
+    The more expanded memory you have available, the better Microsoft 
+    Hawaii performs.  The FSSYSTEM.EXE utility that ships with Microsoft
+    Flight Simulator creates a boot disk with the optimum memory 
+    configuration for your computer.  For more information on how to use 
+    FSSYSTEM.EXE, see Chapter 24 in your Microsoft Flight Simulator Pilot's 
+    Handbook.
+
+    If you are running Windows 95, refer to the WIN95.TXT file 
+    on the Scenery Pack CD-ROM for information on installing Microsoft
+    Flight Simulator under Windows 95 and help on properly configuring 
+    your system.
+
+
+
+    SCENERY DETAILS
+    _______________
+
+
+    From the World menu, choose Set Exact Location and then enter the 
+    latitude and longitude below. If there is an altitude listed, enter
+    that number as well. These calculations will place your aircraft 
+    directly above the scenery item.
+
+    Some of the items listed below may require higher scenery complexity 
+    settings. To view more detailed scenery, choose Scenery Complexity 
+    from the Scenery menu, and then next to Image Complexity, choose 
+    Very Dense.
+
+
+    Hawaii - The Big Island
+    _______________________
+
+    Akaka Falls - N19 51 30 x W155 9 29  3000'
+    Cape Kumukahi - N19 30 18 x W154 50 2
+    Hamakua Coast - N20 10 47 x W155 41 44
+    Hilo Harbor - N19 44 19 x W155 3 46
+    Kailua-Kona Harbor and resort area - N19 35 59 x W155 59 23
+    Kealakekua and monument to Captain Cook - N19 28 33 x W155 56 7  
+    Kilauea Caldera (Volcanoes National Park) - N19 24 37 x W155 17 54  7000'
+    Kilauea eruption of 1983 - N19 22 10 x W155 6 44  10,000'
+    Kohala Coast resorts - N19 53 18 x W155 54 14 to N19 59 23 x W155 49 55
+    Makaopuhi Crater and chain of craters area - N19 20 14 x W155 11 2  5000'
+    Mauna Kea summit and observatories - N19 49 12 x W155 28 26  15,000'    
+    Mauna Loa Caldera - N19 28 7 x W155 35 38  15,000'
+    Waipi'o Valley - N20 6 44 x W155 42 34  4000'
+
+
+    Maui 
+    ____
+
+    Haleaka'la Crater (Haleaka'la Nat'l Park) - N20 43 15 x W156 11 17  8000'
+    Hana Bay and Ka'uiki Head - N20 45 26 x W155 58 32 
+    Honokohau Falls - N20 53 6 x W156 35 30  6000'
+    Iao Valley - N20 52 29 x W156 34 0  5000'
+    Ka'anapali Beach Resort area - N20 55 20 x W156 42 0 
+    Kahului Harbor - N20 53 43 x W156 28 22
+    Kapalua resort area - N20 58 29 x W156 41 25
+    Kipahulu Valley and Seven Sacred Pools - N20 39 48 x W156 3 19  2000'
+    Lahaina - N20 52 59 x W156 41 15
+    Ma'alaea Harbor - N20 47 34 x W156 30 32
+    Molokini Island Marine Sanctuary - N20 38 10 x W156 29 45
+    Science City observatories - N20 42 12 x W156 15 21  10,500'
+    Wailea resort area - N20 40 46 x W156 26 50
+    
+
+    Kahoolawe
+    _________
+
+    USS Carl Vinson - N20 24 37 x W156 40 32  66'
+
+   
+    Molokai
+    _______
+
+    Halawa Bay - N21 9 33 x W156 42 54  
+    Kalaupapa National Historical Park - N21 11 30 x W156 57 59  1000'
+    Kaunakakai town and pier - N21 4 20 x W157 1 48
+    Keonelele Desert - N21 11 23 x W157 11 16  1000'
+    Moku Ho'oniki Island Seabird Sanctuary - N21 7 34 x W156 41 55  500'
+    Molokai Coast (world's largest sea cliffs) - N21 10 25 x W156 55 27
+    Papohaku Beach resort area - N21 10 41 x W157 15 10
+
+    
+    Lanai
+    _____
+
+    Gulches of Lanai - N20 50 31 x W156 52 58  3000'
+    Kaholo Pali - N20 45 26 x W156 59 46
+    Kaumalapau Harbor - N20 47 58 x W156 59 53
+    Koele resort area and Lanai City - N20 44 35 x W156 53 41
+    Manele Bay resort area - N20 49 33 x W156 55 54  2000'
+    Shipwreck Beach - N20 55 9 x W156 55 0
+
+
+    Oahu
+    ____
+
+    Aloha Tower & downtown Honolulu - N21 18 46 x W157 51 41
+    Aloha Stadium - N21 22 45 x W157 55 51
+    Arizona Memorial - N21 22 6 x W157 56 53
+    Chinaman's Hat Island - N21 30 24 x W157 49 49  500'
+    COMSAT Satellite Tracking Station - N21 41 17 x W158 1 12
+    Diamond Head - N21 16 12 x W157 48 6  1000'
+    Haleiwa - N21 35 7 x W158 6 39
+    Hanauma Bay - N21 15 54 x W157 42 0
+    Hawaii State Capitol Building - W21 18 48 x W157 51 17
+    Honolulu Harbor - W21 18 36 x W157 51 47
+    Iolani Palace - N21 18 46 x W157 51 20
+    Kaena Point Satellite Tracking Station - N21 33 36 x W158 15 37  1500'
+    Kaneohe Bay - N21 25 55 x W157 47 18
+    Koko Head - N21 16 42 x W157 41 8  1500'
+    Laie Bay - N21 40 7 x W157 56 37
+    Makapuu Point and lighthouse - N21 18 30 x W157 39 29  1000'
+    Pearl Harbor - N21 21 49 x W157 56 51
+    Rabbit Island - N21 20 17 x W157 39 20  500'
+    The Punchbowl National Cemetery - N21 19 7 x W157 50 49  500'
+    Tripler Army Hospital - N21 21 21 x W157 53 42  1000'
+    Turtle Bay - N21 42 20 x W157 59 19
+    USS Kitty Hawk - N21 22 16 x W157 56 21  83'
+    Waikiki Beach - N21 17 6 x W157 49 54
+
+
+    Kauai
+    _____
+
+    Hanama'ulu Bay - N21 59 48 x W159 20 13
+    Hanapepe Bay - N21 54 6 x W159 35 34
+    Hanelei Bay - N22 12 45 x W159 30 52
+    Honopu Valley of the Lost Tribe - N22 10 10 x W159 39 8   840'
+    Lehua Island - N22 1 8 x W160 6 2.4  1000'
+    Lihue Harbor - N21 57 4 x W159 21 12
+    Kalalau Valley - N22 9 56 x W159 37 43  1700'
+    Kilauea Point Nat'l Wildlife Refuge and lighthouse - N22 14 32 x W159 24 2
+    Na Pali Coast - N22 11 8 x W159 38 0
+    Olokele Canyon (middle section) - N22 1 48 x W159 34 41  3250'
+    Po'ipu resort area - N21 52 14 x W159 27 31
+    Princeville resort area - N22 13 47 x W159 29 34
+    Wailua resort area - N22 3 1 x W159 20 27
+    Waimea Bay - N21 56 45 x W159 39 21
+    Waimea Canyon (middle section) - N22 5 53 x W159 39 58  2300'
+    Wainiha Canyon (middle section) - N22 9 56 x W159 34 22  2650'
+
+
+    RIDGE LIFT
+    __________
+
+    Sailplane ridge lift is available in the following areas:
+
+    1) On Maui along the southeast slopes of Haleaka'la in the area
+       bounded by:
+          N20 42 29 x W156 15 29 ------------ N20 38 27 x W156 15 00
+          |                                                        |
+          |                                                        |
+          N20 37 32 x W156 26 30 ------------ N20 36 32 x W156 26 03
+       Set surface wind direction to 200 degrees at 40 kts. 
+       You can climb along the ridge all the way to the summit and from
+       there glide to Kahului, Hana, or even across the channel to Upolu
+       on the Big Island.
+
+    2) On Oahu in the Dillingham airport area bounded by:
+          N21 33 29 x W158 14 57 ------------ N21 35 03 x W158 14 58
+          |                                                        |
+          |                                                        |
+          N21 33 32 x W158 07 01 ------------ N21 30 38 x W158 07 04
+       Set surface wind direction to 360 degrees at 40 kts.
+       Note that Dillingham really does have two runways. The smaller 
+       runway is a glider strip painted in the center of the older
+       runway, in use when Dillingham was an Air Force Base.
+
+    3) On Oahu in the Makapuu Point area bounded by:
+          N21 19 35 x W157 45 13 ------------ N21 21 30 x W157 43 06
+          |                                                        |
+          |                                                        |
+          N21 19 00 x W157 38 57 ------------ N21 18 31 x W157 39 30
+       Set surface wind direction to 360 degrees at 40 kts.
+
+
+    THE BATTLE GROUP
+    _________________
+
+    The battle group south of Kahoolawe Island (a Navy bombing and gunnery
+    range) features the aircraft carrier USS Carl Vinson. Landing on a
+    carrier can be quite a challenge. To help you out, an instrument 
+    landing system (ILS) is available. Tune in your navigation radio 
+    to 110.30 and consider using EFIS as an additional approach aid.
+
+    The carrier supports a working Navy Optical Landing System. It consists
+    of a set of lights along the left side of the flight deck. These are
+    best seen at night and most easily used in a full screen view mode
+    (press the W key). You can see two horizontal rows of white lights 
+    with an empty space between them. This space is a mirror which reflects 
+    the light from your plane. If you are well on target, you can see 
+    a small white dot (your aircraft's reflected light) perfectly centered 
+    between the rows of white lights and vertically aligned with them. 
+    Your aircraft's reflected light moves around in this mirror as you drift 
+    left and right, high and low. If you drift out of the small approach 
+    window, your aircraft light is no longer reflected and a set of lights
+    turns red (right side if you are too far right, left side if you
+    are too far left). If you get too high, a red set of lights comes
+    on above the mirror. Likewise, if you are too low, a set of red
+    lights comes on below the mirror. At a distance of about 200 meters
+    from the flight deck, if you are outside the approach window, all
+    four sets of lights start blinking red. This is your "wave-off."
+    Go around and try again.
+
+    One helpful hint for lining up, is to be sure that the runway
+    center line and the yellow stick going down the stern of the ship
+    (yellow lights at night) do not form an angle. If they blend into
+    a straight line, you're lined up properly.
+
+    You can take a ride down to the hangar bay by taxing to the
+    forward starboard elevator (the area outlined by yellow and orange
+    lines farthest forward on the right side). Taxi onto the elevator
+    and you get a ride down to the hangar bay. Taxi off the elevator
+    into the hangar bay and have a look around. Fuel is available in 
+    the marked area. When you want to return to the flight deck, just 
+    taxi back onto the elevator and get a ride back up. Be careful, some
+    of your turns will have to be very tight in order to avoid falling
+    off the elevator or crashing into a wall. 
+
+
+    TRAVELING IN THE LEEWARD ISLANDS
+    ________________________________
+
+    The islands and reefs between Kauai and Kure Atoll make up the
+    Hawaiian Island National Wildlife Refuge (with the exceptions of
+    Midway, a US Naval Station, and French Frigate Shoals, a submarine 
+    tender station, coast guard station, and marine biology research 
+    station).
+
+    The sample IFR flight in the Hawaii Scenery Guide takes you near 
+    all but three of the leeward islands. If you carefully fly the 
+    suggested 280 heading from Lihue to Midway, you'll pass near the 
+    scenery listed below. Note that flying with a wide angle view 
+    (.5 or .25 zoom) can help you spot things. With View 1 active, 
+    press the Minus (-) key to zoom out.
+
+    Consult the Hawaii sectional on page 17 of the Hawaii Scenery Guide 
+    as you read the following list:
+ 
+       1) Pass just south of Nihoa Island (a small rocky island).
+       2) Pass directly over several small shoal areas (lighter color 
+          water) near Nihoa.
+       3) Pass just south of another small shoal area about on third 
+          of the way between Nihoa and Necker Island.
+       4) Pass right over another small shoal about two thirds of the way 
+          to Necker Island.
+       5) Pass just north of Necker Island (another small rocky island)
+          and several nearby shoals.
+       6) Pass north of large French Frigate Shoals (out your left window)
+       7) Pass just north of the Brooks Banks (two smaller shoals) and
+          the larger and closer St. Ragatien Bank.
+       8) Pass directly over Gardner Pinnacles (two small rocks) and
+          several nearby shoals.
+       9) Pass just north of large Maro Reef (out your left window).
+      10) Pass well north of small, flat Laysan Island (out your left window).
+      11) Pass right over large Pearl and Hermes Reef (this is quite a
+          way from Laysan).
+      12) Pass just south of small Gambia shoal.
+      13) Look for Midway directly ahead.
+
+    The only things you miss are: 
+
+       1) Kure Atoll which is 58 miles west of Midway on heading 273.
+       2) Johnston Atoll which is nowhere near here at all. See the list
+          below for directions to Johnston Atoll.
+       3) Lisianski Island and surrounding Neva Shoal which are further
+          to the south. Again, the list below provide information on
+          the location of Lisianski Island.
+
+    Locations:
+    _________
+
+      Johnston Atoll:         N16 43 55.6 x W169 29 24.3
+      Nihoa Island:           N23 03 32.4 x W161 55 24.2
+      Bank near Nihoa:        N22 57 00.0 x W162 13 00.0
+      Bank near Nihoa:        N22 51 00.0 x W162 13 00.0
+      Necker Island:          N23 34 30.5 x W164 42 07.8
+      Bank near Necker:       N23 30 00.0 x W163 03 00.0
+      Bank near Necker:       N23 28 00.0 x W163 38 00.0
+      French Frigate Shoals:  N23 45 00.0 x W166 12 30.0
+      Brooks Banks:           N24 08 00.0 x W166 54 30.0
+      St. Ragatien Bank:      N24 19 00.0 x W167 09 00.0
+      Gardner Pinnacles:      N24 40 00.0 x W168 00 00.0
+      Maro Reef:              N25 25 00.0 x W170 35 00.0
+      Laysan Island:          N25 46 05.0 x W171 44 12.0
+      Lisianski Island:       N26 00 00.0 x W174 00 00.0
+      Pearl and Hermes Reef:  N27 50 00.0 x W175 46 00.0
+      Midway Island:          N28 14 00.0 x W177 22 00.0
+      Kure Island:            N28 25 00.0 x W178 20 00.0
+
+      The following list indicates outward-bound headings between islands:
+
+      Lihue to Johnston Atoll:                     230.6,  758 miles
+
+      Example:  To fly from Lihue to Johnston Atoll, maintain a heading of 
+      230.6 for 758 miles.  This is best done with the use of the autopilot, 
+      Altitude and Heading Hold options found in the Nav/Com Menu.
+
+      Princeville to Nihoa:                        279.3,  169 miles
+      Nihoa to Necker:                             270.3,  180 miles
+      Necker to French Frigate Shoals:             270.3,  102 miles
+      French Frigate Shoals to Gardner Pinnacles:  295.3,  134 miles
+      Gardner Pinnacles to Maro Reef:              269.0,  164 miles
+      Maro Reef to Laysan Island:                  278.0,   76 miles
+      Laysan Island to Lisianski Island:           266.3,  138 miles
+      Lisianski Is. to Pearl and Hermes Reef:      306.3,  173 miles
+      Pearl and Hermes Reef to Midway:             274.0,   97 miles
+      Midway to Kure:                              273.0,   58 miles
+
+      If you have the Microsoft Japan scenery you can continue
+      across the Pacific:
+      
+      Kure to Minami Torishima Island (aka Marcus Is.): 255.0, 1700 miles
+      Minami Torishima to Iwo Jima:                     273.0,  700 miles   
+        
+      Consult the Microsoft Japan Scenery Guide for more island-hopping 
+      information.
+
+
+      TECHNICAL NOTES
+      _______________
+
+      1) Spot plane view is functional on the aircraft carriers. However,
+         from certain vantage points, your aircraft may disappear or be
+         obscured.
+      2) All landforms provide a "mountain crash" message if you have 
+         crash detection turned on and hit them. Note however, that
+         landform crash detection is unreliable when you are in spot
+         plane view.
+      3) You can only land on flat surfaces at a visual zero elevation
+         level and in the immediate area of elevated runways. All other
+         landform surfaces (even if they appear to be relatively flat)
+         will cause a "mountain crash" if you hit them.
+      4) The methods used to generate the landform models in this scenery
+         are not fully compatible with the FS visibility feature. 
+         Visibility settings below 15 km may not generate realistic 
+         scenery. 
+      5) Hawaii requires a full 3 MB of EMS memory in the Honolulu, 
+         Pearl Harbor, and 1983 volcano eruption areas. If you notice 
+         large solid color untextured areas in these locations, you
+         should consider altering your CONFIG.SYS or AUTOEXEC.BAT files
+         in order to increase available EMS. Alternatively, if you
+         change your scenery complexity setting to something other than
+         VERY DENSE, less memory will be required and problems should
+         be corrected.
+      6) Microsoft Hawaii was designed to produce the best possible 
+         visual effects by choosing Preferences from the Option menu, 
+         and then choosing the Display button, then the Scenery Display 
+         Options button, and then choosing Image Smoothing. Try it and
+         see if you like it.
+      7) If you want to run Microsoft Hawaii from your CD-ROM with optimal 
+         scenery rendering, the minimum cache size should be 10 MB. 
+         In addition, make sure that the Cache Update Strategy in the 
+         Scenery Library remains on Automatic. From the Scenery menu, choose 
+         Scenery Library, choose the CD-ROM Performance Boosters button, 
+         and then choose the Edit button. Next to Cache Update Strategy, 
+         choose Automatic.
+
+
+
+      
+
+
