@@ -537,7 +537,35 @@ Premise: the existing converter (pre-Phase-D) plus the original Top 300 manual f
   **Classifier v3 todo** (`f4-classifier-v3`): re-pair imgset/imgtry across blank-line gaps within hunks (catches the 85 unpaired imgset lines); detect false `imgset .../d` ↔ `@echo off` pairings (16 lines). Expected impact: R-new drops from 287 → ~100 actual rule candidates.
 
   **`4_Edit.bat` confirmed 0 diffs across all 294 games** -- validates A6 finding that this file is universally unchanged.
-- **F5. Iterate rules.** Phase D's `misterbatrules.py` + `data/mister/overrides.csv` are extended driven by F4's R-new and R-game-specific buckets. Re-run F2+F4 after each rule batch. **Success criterion: zero R-new and zero un-overridden R-game-specific diffs across all 300 games.** R-cosmetic and R-comparison-noise allowed.
+- **F5. Iterate rules.** ✅ STARTED 2026-06-10 (in `flynnsbit/ExoDOSConverter` commit `daf4c5d`). Phase D's `misterbatrules.py` + `data/mister/overrides.csv` are extended driven by F4's R-new and R-game-specific buckets. Re-run F2+F4 after each rule batch. **Success criterion: zero R-new and zero un-overridden R-game-specific diffs across all 294 games.** R-cosmetic and R-comparison-noise allowed.
+
+  **Initial rule batch (R1+R2) — `ExoDOSConverter/misterbatrules.py` 177 LoC stdlib-only:**
+  - **R1 (imgset→imgtry CHD chain)** — transforms `imgset <device> "<path>"` to `CALL imgtry <device> <letter> "<chd-path>" "<original>"`. Drops dummy `/cd/<game>/d` directory-unmount lines (redundant with imgtry's atomic mount). Device-drive-letter map: ide10/ide11=D, fdd0=A, fdd1=B, ide00=C. Verified against Top300 ground-truth samples.
+  - **R2 (pause→@jchoice)** — bare `pause` (case-insensitive, leading whitespace preserved) becomes `@jchoice`. Universal per plan.md A6 finding (300/300 games in 3_Setup.bat).
+  - Both rules wired into `mister.batsAndMounts()` via `apply_rules_to_file()` post-pass; applied to `1_Start.bat` and (when handleRunBat is triggered) `run.bat`.
+
+  **F4 v3 results after R1+R2** (`baseline/diff-reports/t300-baseline-v3-after-R1R2-{report,summary}`):
+  | Metric | v2 (no rules) | v3 (R1+R2) | Δ |
+  |---|---|---|---|
+  | R-known | 581 | **329** | **−252** (R1+R2 outputs now MATCH Top300 → those diffs closed entirely) |
+  | R-comparison-noise | 468 | 467 | -1 |
+  | R-cosmetic | 39 | 122 | +83 (R1 introduces minor blank-line/whitespace diffs vs Top300; acceptable) |
+  | R-baseline-bug | 0 | 0 | unchanged |
+  | **R-new** | **287** | **232** | **−55** |
+  | R-game-specific | 222 | 220 | -2 |
+  | R-new distinct patterns | 50 | 45 | tighter |
+  | Non-cosmetic non-noise diff lines | 509 | **452** | **−57** actionable lines closed |
+
+  **Top remaining R-new candidates** (Phase D rule iteration targets):
+  - 35 games: `(nothing) → echo.` (Top300 stylistic blank-echo padding; possibly R-comparison-noise rule extension)
+  - 25 games: CHD basename truncation mismatch — `wake_1.0.cue` → R1 produces `wake_1.0.chd` but Top300 has `wake_1.chd` (strips multi-dot suffixes). Edge case in R1's basename derivation; consider a "strip-multi-dot" variant.
+  - 21 games: `@jchoice → (nothing)` — R2 fired but Top300 has no corresponding pause line. False fire candidate; investigate.
+  - 12+7 games: `call run` vs `call run.bat` unpaired-in-hunk cosmetic-equivalent (classifier-v3 fix would close)
+  - 7 games: `(nothing) → keen1` (Top300 `cd keen1` navigation; R-comparison-noise pattern for layout differences)
+  - 6 games: `(nothing) → echo Don't forget to change the Turbo option for this game.` (Top300 user-facing turbo notice; R5 candidate)
+  - 5 games: SW Dark Forces specific CHD basename + `cd StarWars` navigation
+  - **3+ games:** `:menu` + `jchoice /C:12345 /N Please Choose:` + `if errorlevel = N goto X` -- still the GENUINE R5 RULE CANDIDATE (multi-choice sound config picker; was 5 games in v2, 3 in v3 — some KQ games now skip alias matching after the convert-time changes)
+  - Long tail of game-specific patterns → overrides.csv work
 - **F6. Generality re-proof on Top500.** Same engine, no Phase-D-or-F changes, against `Top300_updates/_mister/_Packlists/Top500.lst` → `D:\ExoDosBuilds\t500-pack-001\`. **Zero per-game intervention allowed.** Any conversion failure here gets either a new rule (if generalisable, ≥2 games could benefit) or an overrides.csv row (truly per-game). The number of overrides added during F6 is the **non-generality count** — should be <5% of pack size to declare automation generic.
 - **F7. MyMenu mode smoke validation.** Re-run F2 on a 20-game subset of `Top300Games.lst` in MyMenu mode → `D:\ExoDosBuilds\t300-mymenu-smoke-001\`. Verify view stubs render correctly, `README.ANS` previews in MyMenu, LFN folder names display. NOT a regression diff — just confirmation that the launcher-agnostic rules engine produces working MyMenu output too.
 - **F8. CI regression target.** Wire `baseline/runner.py --packlist Top300Games.lst --launcher tdl --diff-against ground-truth` into a local make-target / shell script (`./regression_t300.sh`) so subsequent code changes can't silently break the 300. Add slower nightly target for Top500. NOT a github-actions CI (no CI infrastructure budget); just a local target anyone can run on demand.
