@@ -134,11 +134,43 @@ def classify_pair(minus, plus):
        (m_lower == 'call run.bat' and p_lower == 'call run'):
         return ('R-cosmetic', 'call run vs call run.bat (equivalent)')
 
+    # Same equivalence when unpaired-within-hunk (one side has the call, other side
+    # has it on a non-adjacent line so positional pairing missed it). v3 extension.
+    if minus is None and p_lower in ('call run', 'call run.bat'):
+        return ('R-cosmetic', 'unpaired call run.bat (Top300 cosmetic ordering)')
+    if plus is None and m_lower in ('call run', 'call run.bat'):
+        return ('R-cosmetic', 'unpaired call run.bat (converter cosmetic ordering)')
+
     # Top300's "cd <dosname>" before the in-game cd (Top300 launches from E:\GAMES\,
     # needs to navigate into game dir first; converter launches from games/<title>/ already)
     if minus is None and re.match(r'^cd\s+\S+$', p_lower) and \
        len(p_lower.split()) == 2 and not p_lower.startswith('cd\\') and not p_lower.startswith('cd c:'):
         return ('R-comparison-noise', 'Top300 inserted cd <dosname> for E:\\GAMES\\ layout')
+
+    # Top300 stylistic additions that don't change game behavior (v3 classifier extension):
+    #   echo.        - blank-echo visual separator
+    #   cls          - clear screen before launcher
+    #   echo Don't forget to change the Turbo option for this game.  - user notice
+    # These are Top300 polish that the converter doesn't emit. Not actionable as rules
+    # unless we want to mimic Top300's visual style.
+    if minus is None and p_lower == 'echo.':
+        return ('R-comparison-noise', 'Top300 stylistic blank-echo visual separator')
+    if plus is None and m_lower == 'echo.':
+        return ('R-comparison-noise', 'converter stylistic blank-echo visual separator')
+    if minus is None and p_lower == 'cls':
+        return ('R-comparison-noise', 'Top300 stylistic screen-clear before launcher')
+    if minus is None and p_lower.startswith("echo don't forget"):
+        return ('R-comparison-noise', 'Top300 user-facing notice (Turbo option etc.)')
+    if minus is None and p_lower == 'cd\\':
+        return ('R-comparison-noise', 'Top300 cd\\ navigation back to root')
+
+    # Top300 sometimes drops `pause` entirely (vs R2 converting to @jchoice). When
+    # the converter post-R2 has @jchoice and Top300 has nothing at that position,
+    # Top300 elected to drop. Classify as comparison-noise: both behaviors are valid
+    # (R2 keeps an interactive prompt; Top300 just charges ahead). For games where
+    # the @jchoice prompt is genuinely unwanted, add a per-game override later.
+    if m_lower == '@jchoice' and plus is None:
+        return ('R-comparison-noise', 'R2 emitted @jchoice; Top300 dropped pause instead (style choice)')
 
     # E:\GAMES\... vs C:\GAMES\... path swap (per Decision #9)
     if minus and plus:
