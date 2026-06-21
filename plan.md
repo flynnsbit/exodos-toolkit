@@ -623,3 +623,19 @@ Premise: the existing converter (pre-Phase-D) plus the original Top 300 manual f
 - All changes must work on both Windows and Linux from day one.
 - Generated DOS artifacts are always CRLF + cp437/latin-1 + DOS-style backslash paths.
 - Run `./pre_commit_cleanup.sh` before commits per repo convention.
+
+---
+
+## Session 2026-06-21 — eXoDOS v6 verification + Top 300 base rebuild
+
+**Goal:** (1) verify ExoDOSConverter works against eXoDOS v6 for MiSTer; (2) build a new Top 300 base directory (all games + CD companion) and verify.
+
+**v6 verification — DONE.** The converter already targets v6 (`EXODOS='eXoDOS v6'`, `getCollectionMetadataDir` -> `xml/all/MS-DOS.xml`, dedicated `ConfConverter.processV6`). Smoke-tested non-CD (CKeen4, Ppersia) and CD (Abuse) single-game conversions: metadata parse (7666), zip extract from `eXo/eXoDOS/<Title>.zip`, dosbox.conf conversion, bat rewrite, `cd/<dosname>/` companion + `CALL imgtry` rewrite all correct. Only the Linux-only ao486 VHD step fails on Windows (expected; Phase C / dosforge scope).
+
+**v6 issues found & fixed (`flynnsbit/ExoDOSConverter` commit `8bc567f`):**
+1. **Packlist title drift.** 6/300 Top300 titles renamed in v6 — the `VGA` remakes became `SCI` (KQ1/PQ1/QFG1/SQ1), `Cthulu`->`Cthulhu`, Red Alert `1997`->`1996`. New v6 packlist `baseline/packlists/Top300Games-v6.lst` (300/300 match, BOM-free).
+2. **comconra (C&C Red Alert) crash.** run.bat imgmount lines bypass the conf converter's path rewrite, keeping raw `.\eXoDOS\comconra\cd\...` which the extractor flattens away -> `FileNotFoundError` aborted the game. Fix: `locateMountedFiles` strips the flattened `eXoDOS\<dosname>\` prefix; `convertCD` guards a missing source dir. Now converts cleanly (4 discs staged, run.bat -> `CALL imgtry ide10 D`).
+3. **WC2DLX crash.** `removeUnusedCds` v5-era `..\WC\cd` path missing in v6 -> crash. Fix: guard missing cleanup dir.
+4. **Headless Windows logging crash.** `Logger` `print` raised `UnicodeEncodeError` on non-ASCII titles under cp1252. Fix: encoding-safe `__safePrint__`.
+
+**Top 300 base build.** `D:\ExoDosBuilds\Top300-v6\` via `baseline/runner.py --packlist Top300Games-v6.lst --launcher tdl` (MyMenu-flavoured output; TDL index wiring is Phase D8, still pending). Output shape: `games/<Long Title>/` (1_Start.bat, 3_Setup.bat, autorun.bat, .exo) + `ao486/cd/<dosname>/` + `ao486/floppy/` companions + `manuals/` + `mymenu/`. Pre-fix run: 298/300 + 2 errors; post-fix expected 300/300.
