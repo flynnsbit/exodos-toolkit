@@ -19,6 +19,12 @@ mkdir -p "$APP/Contents/Resources/dosforge"
 rsync -a --delete \
   --exclude '__pycache__' --exclude '*.pyc' \
   "$HOME/Projects/dosforge/src/" "$APP/Contents/Resources/dosforge/src/"
+# Bundle GPL/BSD FreeDOS slim assets so testing works with zero floppies.
+if [[ -d "$HOME/Projects/dosforge/dosassets/freedos" ]]; then
+  mkdir -p "$APP/Contents/Resources/dosassets"
+  rsync -a --delete \
+    "$HOME/Projects/dosforge/dosassets/freedos/" "$APP/Contents/Resources/dosassets/freedos/"
+fi
 codesign --force --sign - "$APP"
 mkdir -p "$HOME/Applications"
 rm -rf "$HOME/Applications/MisterDOSPack.app"

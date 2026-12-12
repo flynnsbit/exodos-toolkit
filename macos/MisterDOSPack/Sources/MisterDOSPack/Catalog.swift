@@ -116,6 +116,41 @@ enum Catalog {
     }
 }
 
+enum DosBase: String, CaseIterable, Identifiable {
+    case msdos71 = "msdos71"
+    case freedos = "freedos"
+    case msdos622 = "msdos622"
+
+    var id: String { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .msdos71: return "MS-DOS 7.1 (Win95 OSR2 · FAT32)"
+        case .freedos: return "FreeDOS (Built-in · FAT32)"
+        case .msdos622: return "MS-DOS 6.22 (FAT16 · ≤ 1.9 GB)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .msdos71: return "MS-DOS 7.1"
+        case .freedos: return "FreeDOS"
+        case .msdos622: return "MS-DOS 6.22 (≤ 1.9 GB)"
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .msdos71:
+            return "Best game compatibility with FAT32 (no 2 GB VHD cap). Requires your Win95 OSR2 Boot.img."
+        case .freedos:
+            return "Built-in open-source DOS with FAT32 support — ready to test immediately with no floppy needed."
+        case .msdos622:
+            return "Classic MS-DOS 6.22. Limited to FAT16 (~1.9 GB max VHD size; best for single or small packs)."
+        }
+    }
+}
+
 enum HostTools {
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
 
@@ -129,12 +164,48 @@ enum HostTools {
         "cabextract",
     ]
 
+    static func requiredTools(for dosBase: DosBase) -> [String] {
+        switch dosBase {
+        case .msdos71:
+            return vhdTools
+        case .freedos, .msdos622:
+            return ["qemu-img", "mformat", "mcopy", "mmd", "mattrib"]
+        }
+    }
+
+    static var bundledRuntimeRoot: String? {
+        Bundle.main.resourceURL?.appendingPathComponent("runtime").path
+    }
+
+    static var bundledRuntimeBin: String? {
+        guard let root = bundledRuntimeRoot else { return nil }
+        let bin = "\(root)/bin"
+        return FileManager.default.fileExists(atPath: bin) ? bin : nil
+    }
+
+    static var bundledRuntimePython: String? {
+        guard let root = bundledRuntimeRoot else { return nil }
+        let py = "\(root)/py/bin/python3"
+        return FileManager.default.isExecutableFile(atPath: py) ? py : nil
+    }
+
+    static var bundledDosassetsRoot: String? {
+        guard let root = Bundle.main.resourceURL?.appendingPathComponent("dosassets").path else {
+            return nil
+        }
+        return FileManager.default.fileExists(atPath: root) ? root : nil
+    }
+
     static var runtimeRoot: String { "\(home)/.mister-dos-pack" }
     static var runtimePython: String { "\(runtimeRoot)/py/bin/python3" }
     static var managedDosassetsRoot: String { "\(runtimeRoot)/dosassets" }
 
     static func searchDirectories() -> [String] {
-        [
+        var dirs: [String] = []
+        if let bundledBin = bundledRuntimeBin {
+            dirs.append(bundledBin)
+        }
+        dirs.append(contentsOf: [
             "\(runtimeRoot)/prefix/bin",
             "\(runtimeRoot)/bin",
             "\(home)/Projects/dosforge/.venv/bin",
@@ -144,7 +215,8 @@ enum HostTools {
             "\(home)/.local/bin",
             "/usr/bin",
             "/bin",
-        ]
+        ])
+        return dirs
     }
 
     /// Converter checkout shipped inside the app, then the local Projects tree.
@@ -217,13 +289,17 @@ enum HostTools {
         }
     }
 
-    /// Prefer the managed runtime virtualenv, then dosforge virtualenv, then uv/PATH Python.
+    /// Prefer the app-bundled runtime Python, then managed runtime, then dosforge virtualenv, then uv/PATH.
     static func findPython() -> String? {
-        let candidates = [
+        var candidates: [String] = []
+        if let bundled = bundledRuntimePython {
+            candidates.append(bundled)
+        }
+        candidates.append(contentsOf: [
             runtimePython,
             "\(home)/Projects/dosforge/.venv/bin/python3",
             "\(home)/Projects/dosforge/.venv/bin/python3.12",
-        ]
+        ])
         for candidate in candidates where pythonVersionOK(candidate) {
             return candidate
         }
@@ -316,6 +392,67 @@ enum HostTools {
             try FileManager.default.removeItem(at: dest)
         }
         try FileManager.default.copyItem(at: fileURL, to: dest)
+        return managedDosassetsRoot
+    }
+
+    /// Find FreeDOS assets (either in user dosassets, app-bundled dosassets, or local Projects/dosforge).
+    static func freedosAssetsRoot(dosassets: String) -> String? {
+        let candidates = [
+            dosassets.trimmingCharacters(in: .whitespacesAndNewlines),
+            bundledDosassetsRoot ?? "",
+            managedDosassetsRoot,
+            "\(home)/Projects/dosforge/dosassets",
+        ]
+        for root in candidates where !root.isEmpty {
+            let url = URL(fileURLWithPath: root)
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent("freedos/KERNEL.SYS").path) {
+                return root
+            }
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent("KERNEL.SYS").path) {
+                return url.deletingLastPathComponent().path
+            }
+        }
+        return nil
+    }
+
+    /// Find MS-DOS 6.22 install disk images (Disk1.img / Disk1.ima) inside dosassets/msdos622 or root.
+    static func msdos622BootImage(dosassets: String) -> (root: String, diskCount: Int)? {
+        let candidates = [
+            dosassets.trimmingCharacters(in: .whitespacesAndNewlines),
+            managedDosassetsRoot,
+            "\(home)/Projects/dosforge/dosassets",
+        ]
+        for root in candidates where !root.isEmpty {
+            let base = URL(fileURLWithPath: root)
+            for sub in ["msdos622", ""] {
+                let dir = sub.isEmpty ? base : base.appendingPathComponent(sub)
+                guard let entries = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
+                    continue
+                }
+                let imgs = entries.filter { entry in
+                    let ext = (entry as NSString).pathExtension.lowercased()
+                    return ext == "img" || ext == "ima"
+                }
+                if !imgs.isEmpty {
+                    let effectiveRoot = sub.isEmpty ? base.deletingLastPathComponent().path : root
+                    return (effectiveRoot, imgs.count)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Stage user-selected MS-DOS 6.22 disk images (Disk1-3.img/.ima) into ~/.mister-dos-pack/dosassets/msdos622/.
+    static func stageMsdos622Disks(from urls: [URL]) throws -> String {
+        let destDir = URL(fileURLWithPath: managedDosassetsRoot).appendingPathComponent("msdos622")
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        for url in urls {
+            let dest = destDir.appendingPathComponent(url.lastPathComponent)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: url, to: dest)
+        }
         return managedDosassetsRoot
     }
 

@@ -466,7 +466,7 @@ struct ContentView: View {
                 }
 
                 HStack(spacing: 12) {
-                    specPill("MS-DOS 7.1", icon: "internaldrive")
+                    specPill(model.dosBase.shortLabel, icon: "internaldrive")
                     specPill("Sound Blaster 16", icon: "speaker.wave.2")
                     specPill("~10% Free Space", icon: "chart.pie")
                     if model.selectedCDCount > 0 {
@@ -598,6 +598,27 @@ struct ContentView: View {
                     }
 
                     GridRow {
+                        Text("DOS base")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 110, alignment: .trailing)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Picker("DOS base", selection: $model.dosBase) {
+                                ForEach(DosBase.allCases) { base in
+                                    Text(base.menuTitle).tag(base)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: 320, alignment: .leading)
+
+                            Text(model.dosBase.note)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    GridRow {
                         Text("Save packs to")
                             .foregroundStyle(.secondary)
                             .frame(width: 110, alignment: .trailing)
@@ -620,6 +641,10 @@ struct ContentView: View {
             .padding(6)
         }
         .onChange(of: model.output) { _, _ in model.save() }
+        .onChange(of: model.dosBase) { _, _ in
+            model.save()
+            model.refreshEnvironment()
+        }
     }
 
     // MARK: - 3. Setup & Readiness Card
@@ -637,8 +662,8 @@ struct ContentView: View {
                         Text(allOK ? "Ready to build" : "One-time setup needed")
                             .font(.headline)
                         Text(allOK
-                             ? "eXoDOS folder, DOS 7.1 boot disk, and disk tools are configured."
-                             : "Finish the highlighted items below before building your first pack.")
+                             ? "eXoDOS folder, \(model.dosBase.shortLabel), and disk tools are ready."
+                             : "Finish the highlighted items below before building your pack.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -702,10 +727,12 @@ struct ContentView: View {
                 }
                 .controlSize(.small)
             case "dos":
-                Button(item.ok ? "Change…" : "Choose Boot Disk…") {
-                    choosePath(for: .dosassets)
+                if model.dosBase != .freedos || !item.ok {
+                    Button(item.ok ? "Change…" : (model.dosBase == .msdos622 ? "Choose Disks…" : "Choose Boot Disk…")) {
+                        choosePath(for: .dosassets)
+                    }
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
             case "tools":
                 if !item.ok {
                     Button(model.isInstallingTools ? "Setting Up…" : "Set Up Tools…") {
@@ -968,14 +995,24 @@ struct ContentView: View {
             }
         case .dosassets:
             panel.canChooseDirectories = true
-            panel.canChooseFiles = true
+            panel.canChooseFiles = (model.dosBase != .freedos)
+            panel.allowsMultipleSelection = (model.dosBase == .msdos622)
             panel.allowedContentTypes = [
                 UTType(filenameExtension: "img") ?? .data,
                 UTType(filenameExtension: "ima") ?? .data,
                 .folder,
             ]
-            panel.prompt = "Choose Boot Disk"
-            panel.message = "Select your Windows 95 OSR2 Boot.img file, or a folder containing it."
+            switch model.dosBase {
+            case .msdos71:
+                panel.prompt = "Choose Boot Disk"
+                panel.message = "Select your Windows 95 OSR2 Boot.img file, or a folder containing it."
+            case .msdos622:
+                panel.prompt = "Choose MS-DOS 6.22 Disks"
+                panel.message = "Select your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or a folder containing them)."
+            case .freedos:
+                panel.prompt = "Choose FreeDOS Folder"
+                panel.message = "Select a dosassets folder containing freedos/KERNEL.SYS."
+            }
             if !model.dosassets.isEmpty {
                 panel.directoryURL = URL(fileURLWithPath: model.dosassets)
             }
@@ -997,8 +1034,8 @@ struct ContentView: View {
             }
         }
 
-        if panel.runModal() == .OK, let url = panel.url {
-            model.applyPickedURL(url, for: field)
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            model.applyPickedURLs(panel.urls, for: field)
         }
     }
 }
@@ -1347,7 +1384,7 @@ struct SettingsView: View {
         Form {
             Section("Locations") {
                 settingsPathRow("eXoDOS folder", text: $model.collection, field: .collection)
-                settingsPathRow("DOS 7.1 boot disk", text: $model.dosassets, field: .dosassets)
+                settingsPathRow("DOS boot media", text: $model.dosassets, field: .dosassets)
                 settingsPathRow("Save packs to", text: $model.output, field: .output)
             }
 

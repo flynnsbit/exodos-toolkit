@@ -1,4 +1,5 @@
 .build/
 .swiftpm/
 MisterDOSPack.app/
+dist/
 .DS_Store

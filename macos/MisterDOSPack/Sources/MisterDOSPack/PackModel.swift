@@ -42,6 +42,7 @@ final class PackModel: ObservableObject {
     @Published var collection: String
     @Published var dosassets: String
     @Published var output: String
+    @Published var dosBase: DosBase
     @Published var packName: String = ""
     @Published var query = ""
     @Published var filterMode: GameFilterMode = .all
@@ -108,6 +109,8 @@ final class PackModel: ObservableObject {
 
         let storedOutput = defaults.string(forKey: "output") ?? ""
         output = storedOutput.isEmpty ? "\(home)/MisterPacks" : storedOutput
+        let storedDos = defaults.string(forKey: "dosBase") ?? ""
+        dosBase = DosBase(rawValue: storedDos) ?? .msdos71
         // Never persist packName across launches so old pack names don't silently overwrite new packs.
         packName = ""
     }
@@ -118,6 +121,7 @@ final class PackModel: ObservableObject {
         defaults.set(collection, forKey: "collection")
         defaults.set(dosassets, forKey: "dosassets")
         defaults.set(output, forKey: "output")
+        defaults.set(dosBase.rawValue, forKey: "dosBase")
     }
 
     var csvPath: String {
@@ -164,7 +168,7 @@ final class PackModel: ObservableObject {
 
     func refreshEnvironment() {
         pythonPath = HostTools.findPython() ?? ""
-        missingTools = HostTools.vhdTools.filter { HostTools.locate($0) == nil }
+        missingTools = HostTools.requiredTools(for: dosBase).filter { HostTools.locate($0) == nil }
     }
 
     var hasActiveFilters: Bool {
@@ -323,23 +327,62 @@ final class PackModel: ObservableObject {
             technicalDetail: collectionOK ? exoPath : nil
         ))
 
-        // 2. DOS 7.1 boot disk
-        if let image = HostTools.msdos71BootImage(dosassets: dosassets) {
-            items.append(PreflightItem(
-                id: "dos",
-                title: "DOS 7.1 boot disk",
-                ok: true,
-                detail: URL(fileURLWithPath: image).lastPathComponent,
-                technicalDetail: HostTools.displayPath(image)
-            ))
-        } else {
-            items.append(PreflightItem(
-                id: "dos",
-                title: "DOS 7.1 boot disk",
-                ok: false,
-                detail: "Choose your Windows 95 OSR2 Boot.img file (or a folder containing it). Not bundled.",
-                technicalDetail: nil
-            ))
+        // 2. DOS boot media (adapts to selected DOS base)
+        switch dosBase {
+        case .msdos71:
+            if let image = HostTools.msdos71BootImage(dosassets: dosassets) {
+                items.append(PreflightItem(
+                    id: "dos",
+                    title: "DOS 7.1 boot disk",
+                    ok: true,
+                    detail: URL(fileURLWithPath: image).lastPathComponent,
+                    technicalDetail: HostTools.displayPath(image)
+                ))
+            } else {
+                items.append(PreflightItem(
+                    id: "dos",
+                    title: "DOS 7.1 boot disk",
+                    ok: false,
+                    detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).",
+                    technicalDetail: nil
+                ))
+            }
+        case .freedos:
+            if let fdRoot = HostTools.freedosAssetsRoot(dosassets: dosassets) {
+                items.append(PreflightItem(
+                    id: "dos",
+                    title: "FreeDOS boot files",
+                    ok: true,
+                    detail: "Built-in FreeDOS ready (no floppy needed)",
+                    technicalDetail: HostTools.displayPath(fdRoot)
+                ))
+            } else {
+                items.append(PreflightItem(
+                    id: "dos",
+                    title: "FreeDOS boot files",
+                    ok: false,
+                    detail: "Choose a folder containing a freedos/ directory with KERNEL.SYS.",
+                    technicalDetail: nil
+                ))
+            }
+        case .msdos622:
+            if let found = HostTools.msdos622BootImage(dosassets: dosassets) {
+                items.append(PreflightItem(
+                    id: "dos",
+                    title: "MS-DOS 6.22 install disks",
+                    ok: true,
+                    detail: "\(found.diskCount) disk \(found.diskCount == 1 ? "image" : "images") found (FAT16 · ≤ 1.9 GB)",
+                    technicalDetail: HostTools.displayPath(found.root)
+                ))
+            } else {
+                items.append(PreflightItem(
+                    id: "dos",
+                    title: "MS-DOS 6.22 install disks",
+                    ok: false,
+                    detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or folder containing them).",
+                    technicalDetail: nil
+                ))
+            }
         }
 
         // 3. Disk creation tools + Python runtime (unified for non-developers)
@@ -399,30 +442,50 @@ final class PackModel: ObservableObject {
         !running && !selection.isEmpty && allPreflightOK
     }
 
-    func applyPickedURL(_ url: URL, for field: PathField) {
+    func applyPickedURLs(_ urls: [URL], for field: PathField) {
+        guard let first = urls.first else { return }
         transientError = nil
         switch field {
         case .collection:
-            collection = HostTools.normalizeCollectionRoot(url.path)
+            collection = HostTools.normalizeCollectionRoot(first.path)
         case .dosassets:
             var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue {
+            if FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir), !isDir.boolValue {
                 do {
-                    dosassets = try HostTools.stageBootDiskImage(from: url)
+                    if dosBase == .msdos622 {
+                        dosassets = try HostTools.stageMsdos622Disks(from: urls)
+                    } else {
+                        dosassets = try HostTools.stageBootDiskImage(from: first)
+                    }
                 } catch {
                     transientError = "Could not copy boot disk image: \(error.localizedDescription)"
                 }
             } else {
-                dosassets = url.path
+                dosassets = first.path
             }
         case .output:
-            output = url.path
+            output = first.path
         case .converter:
-            converter = url.path
+            converter = first.path
             reloadCatalog()
         }
         save()
         refreshEnvironment()
+    }
+
+    func applyPickedURL(_ url: URL, for field: PathField) {
+        applyPickedURLs([url], for: field)
+    }
+
+    var effectiveDosassetsForBuild: String {
+        switch dosBase {
+        case .freedos:
+            return HostTools.freedosAssetsRoot(dosassets: dosassets) ?? dosassets
+        case .msdos622:
+            return HostTools.msdos622BootImage(dosassets: dosassets)?.root ?? dosassets
+        case .msdos71:
+            return dosassets
+        }
     }
 
     func installTools() {
@@ -484,13 +547,15 @@ final class PackModel: ObservableObject {
         try? FileManager.default.createDirectory(at: recipesDir, withIntermediateDirectories: true)
         let recipeURL = recipesDir.appendingPathComponent("\(safeFileName(name)).yaml")
         let titles = selectedGames.map(\.title)
+        let buildDosassets = effectiveDosassetsForBuild
         let yaml = recipeYAML(
             name: name,
             games: titles,
             launcher: launcher,
+            dosMode: dosBase.rawValue,
             collection: HostTools.normalizeCollectionRoot(collection),
             output: output,
-            dosassets: dosassets
+            dosassets: buildDosassets
         )
         do {
             try yaml.write(to: recipeURL, atomically: true, encoding: .utf8)
@@ -506,7 +571,7 @@ final class PackModel: ObservableObject {
         append(launcher == "none"
             ? "Mode: Direct boot into game (sound menu preserved)\n"
             : "Mode: MyMenu multi-game launcher\n")
-        append("DOS 7.1 · Sound Blaster 16 (IRQ 7) · ~10% free space · external CD/floppy media\n\n")
+        append("\(dosBase.shortLabel) · Sound Blaster 16 (IRQ 7) · ~10% free space · external CD/floppy media\n\n")
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: python)
@@ -518,7 +583,7 @@ final class PackModel: ObservableObject {
         env["PYTHONPATH"] = "\(converter):\(dosforgeSrc)"
         env["MISTER_DOSFORGE_SRC"] = dosforgeSrc
         env["EXODOS_COLLECTION"] = HostTools.normalizeCollectionRoot(collection)
-        env["DOSFORGE_DOSASSETS_DIR"] = dosassets
+        env["DOSFORGE_DOSASSETS_DIR"] = buildDosassets
         env["MISTER_PACK_OUT"] = output
         proc.environment = env
         attach(proc, isToolInstall: false)
@@ -674,12 +739,13 @@ final class PackModel: ObservableObject {
         name: String,
         games: [String],
         launcher: String,
+        dosMode: String,
         collection: String,
         output: String,
         dosassets: String
     ) -> String {
         var lines = [
-            "# MiSTer DOS Pack. DOS 7.1, Sound Blaster menu kept, CD images beside the VHD.",
+            "# MiSTer DOS Pack. Sound Blaster menu kept, CD images beside the VHD.",
             "name: \(yamlQuote(name))",
             "collection: \(yamlQuote(collection))",
             "output: \(yamlQuote(output))",
@@ -694,7 +760,7 @@ final class PackModel: ObservableObject {
             "  launcher: \(launcher)",
             "  target: mister",
             "  audio: sb",
-            "  dos: msdos71",
+            "  dos: \(dosMode)",
             "  generate_readme_ans: true",
             "  save_buffer_percent: 10",
             "",
