@@ -1,0 +1,345 @@
+import AppKit
+import Foundation
+
+struct Game: Identifiable, Hashable {
+    var id: String { title }
+    let title: String
+    let dosname: String
+    let displayName: String
+    let year: String?
+    let genres: [String]
+    let hasCD: Bool
+
+    init(
+        title: String,
+        dosname: String,
+        genres: [String] = [],
+        hasCD: Bool = false,
+        yearOverride: String? = nil
+    ) {
+        self.title = title
+        self.dosname = dosname
+        let parsed = Game.splitTitleAndYear(title)
+        self.displayName = parsed.name
+        self.year = parsed.year ?? yearOverride
+        self.genres = genres
+        self.hasCD = hasCD
+    }
+
+    private static func splitTitleAndYear(_ title: String) -> (name: String, year: String?) {
+        guard title.hasSuffix(")"),
+              let openParen = title.lastIndex(of: "(")
+        else {
+            return (title, nil)
+        }
+        let yearStart = title.index(after: openParen)
+        let yearEnd = title.index(before: title.endIndex)
+        let candidate = String(title[yearStart..<yearEnd])
+        guard candidate.count == 4, candidate.allSatisfy(\.isNumber) else {
+            return (title, nil)
+        }
+        let name = String(title[..<openParen]).trimmingCharacters(in: .whitespaces)
+        return (name.isEmpty ? title : name, candidate)
+    }
+}
+
+enum Catalog {
+    private struct MetaEntry {
+        let genres: [String]
+        let hasCD: Bool
+        let year: String?
+    }
+
+    /// Load optional `eXoDOSv6_metadata.tsv` (dosname \t genres \t has_cd \t year) next to the CSV.
+    private static func loadMetadata(nextTo csvPath: String) -> [String: MetaEntry] {
+        let metaURL = URL(fileURLWithPath: csvPath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("eXoDOSv6_metadata.tsv")
+        guard let text = try? String(contentsOf: metaURL, encoding: .utf8) else {
+            return [:]
+        }
+        var map: [String: MetaEntry] = [:]
+        map.reserveCapacity(8000)
+        var isFirst = true
+        for line in text.split(whereSeparator: \.isNewline) {
+            if isFirst {
+                isFirst = false
+                if line.hasPrefix("dosname\t") { continue }
+            }
+            let cols = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard cols.count >= 3 else { continue }
+            let key = String(cols[0]).trimmingCharacters(in: .whitespaces).lowercased()
+            if key.isEmpty { continue }
+            let genres = cols[1]
+                .split(separator: "|")
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            let hasCD = cols[2].trimmingCharacters(in: .whitespaces) == "1"
+            let yearRaw = cols.count >= 4 ? String(cols[3]).trimmingCharacters(in: .whitespaces) : ""
+            let year = (yearRaw.count == 4 && yearRaw.allSatisfy(\.isNumber)) ? yearRaw : nil
+            map[key] = MetaEntry(genres: genres, hasCD: hasCD, year: year)
+        }
+        return map
+    }
+
+    /// eXoDOSv6.csv lines are `Title (year);dosname`.
+    /// Enrich with bundled genres/CD metadata and sort alphabetically by game title.
+    static func load(csvPath: String) -> [Game] {
+        guard let text = try? String(contentsOfFile: csvPath, encoding: .utf8) else {
+            return []
+        }
+        let metadata = loadMetadata(nextTo: csvPath)
+        var games: [Game] = []
+        games.reserveCapacity(8000)
+        for line in text.split(whereSeparator: \.isNewline) {
+            let raw = line.trimmingCharacters(in: .whitespaces)
+            if raw.isEmpty || raw.hasPrefix("#") { continue }
+            guard let semi = raw.firstIndex(of: ";") else { continue }
+            let title = String(raw[..<semi].trimmingCharacters(in: .whitespaces))
+            let dosname = String(raw[raw.index(after: semi)...].trimmingCharacters(in: .whitespaces))
+            if title.isEmpty { continue }
+            let meta = metadata[dosname.lowercased()]
+            let titleLower = title.lowercased()
+            let inferredCD = titleLower.contains("(cd-rom)") || titleLower.contains("(cd)")
+            games.append(Game(
+                title: title,
+                dosname: dosname,
+                genres: meta?.genres ?? [],
+                hasCD: (meta?.hasCD ?? false) || inferredCD,
+                yearOverride: meta?.year
+            ))
+        }
+        games.sort {
+            $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+        }
+        return games
+    }
+}
+
+enum HostTools {
+    static let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+    static let vhdTools = [
+        "qemu-img",
+        "qemu-system-i386",
+        "mformat",
+        "mcopy",
+        "mmd",
+        "mattrib",
+        "cabextract",
+    ]
+
+    static var runtimeRoot: String { "\(home)/.mister-dos-pack" }
+    static var runtimePython: String { "\(runtimeRoot)/py/bin/python3" }
+    static var managedDosassetsRoot: String { "\(runtimeRoot)/dosassets" }
+
+    static func searchDirectories() -> [String] {
+        [
+            "\(runtimeRoot)/prefix/bin",
+            "\(runtimeRoot)/bin",
+            "\(home)/Projects/dosforge/.venv/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/opt/local/bin",
+            "\(home)/.local/bin",
+            "/usr/bin",
+            "/bin",
+        ]
+    }
+
+    /// Converter checkout shipped inside the app, then the local Projects tree.
+    static func defaultConverter() -> String? {
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("ExoDOSConverter").path,
+           FileManager.default.fileExists(atPath: "\(bundled)/packcli/__main__.py") {
+            return bundled
+        }
+        let projects = "\(home)/Projects/ExoDOSConverter"
+        if FileManager.default.fileExists(atPath: "\(projects)/packcli/__main__.py") {
+            return projects
+        }
+        return nil
+    }
+
+    static func dosforgeSource() -> String {
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("dosforge/src").path,
+           FileManager.default.fileExists(atPath: "\(bundled)/dosforge/__init__.py") {
+            return bundled
+        }
+        return "\(home)/Projects/dosforge/src"
+    }
+
+    static func installScript() -> String? {
+        if let bundled = Bundle.main.url(forResource: "install-runtime", withExtension: "sh")?.path,
+           FileManager.default.isExecutableFile(atPath: bundled) || FileManager.default.fileExists(atPath: bundled) {
+            return bundled
+        }
+        let dev = "\(home)/Projects/MisterDOSPack/scripts/install-runtime.sh"
+        if FileManager.default.fileExists(atPath: dev) {
+            return dev
+        }
+        return nil
+    }
+
+    static func pathEnvironment() -> String {
+        var parts = searchDirectories()
+        if let existing = ProcessInfo.processInfo.environment["PATH"], !existing.isEmpty {
+            parts.append(existing)
+        }
+        return parts.joined(separator: ":")
+    }
+
+    static func locate(_ name: String) -> String? {
+        for directory in searchDirectories() {
+            let path = "\(directory)/\(name)"
+            if FileManager.default.isExecutableFile(atPath: path) {
+                return path
+            }
+        }
+        return nil
+    }
+
+    static func pythonVersionOK(_ path: String) -> Bool {
+        guard FileManager.default.isExecutableFile(atPath: path) else { return false }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = [
+            "-c",
+            "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)",
+        ]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    /// Prefer the managed runtime virtualenv, then dosforge virtualenv, then uv/PATH Python.
+    static func findPython() -> String? {
+        let candidates = [
+            runtimePython,
+            "\(home)/Projects/dosforge/.venv/bin/python3",
+            "\(home)/Projects/dosforge/.venv/bin/python3.12",
+        ]
+        for candidate in candidates where pythonVersionOK(candidate) {
+            return candidate
+        }
+        if let uv = locate("uv") {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: uv)
+            process.arguments = ["python", "find", "3.12"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil {
+                process.waitUntilExit()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                let found = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if process.terminationStatus == 0, pythonVersionOK(found) {
+                    return found
+                }
+            }
+        }
+        for name in ["python3.13", "python3.12", "python3.11", "python3.10", "python3"] {
+            if let path = locate(name), pythonVersionOK(path) {
+                return path
+            }
+        }
+        return nil
+    }
+
+    /// Normalize if a user picked `.../eXoDOS/eXo/eXoDOS` or `.../eXoDOS/eXo` instead of the root.
+    static func normalizeCollectionRoot(_ path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let url = URL(fileURLWithPath: trimmed).standardizedFileURL
+        if FileManager.default.fileExists(atPath: url.appendingPathComponent("eXo/eXoDOS").path) {
+            return url.path
+        }
+        let parent = url.deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: parent.appendingPathComponent("eXo/eXoDOS").path) {
+            return parent.path
+        }
+        let grandParent = parent.deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: grandParent.appendingPathComponent("eXo/eXoDOS").path) {
+            return grandParent.path
+        }
+        return url.path
+    }
+
+    /// Find an MS-DOS 7.1 / Win95 OSR2 boot floppy image inside a dosassets root,
+    /// a `w95`/`msdos71` folder, or directly at a selected `.img`/`.ima` file.
+    static func msdos71BootImage(dosassets: String) -> String? {
+        let trimmed = dosassets.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: trimmed, isDirectory: &isDir) else {
+            return nil
+        }
+        if !isDir.boolValue {
+            let ext = URL(fileURLWithPath: trimmed).pathExtension.lowercased()
+            return (ext == "img" || ext == "ima") ? trimmed : nil
+        }
+        let root = URL(fileURLWithPath: trimmed)
+        let preferredNames = ["Boot.img", "BOOT.IMG", "boot.img", "BOOT.IMA", "boot.ima"]
+        for sub in ["w95", "msdos71", ""] {
+            let dir = sub.isEmpty ? root : root.appendingPathComponent(sub)
+            for name in preferredNames {
+                let url = dir.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    return url.path
+                }
+            }
+            if let entries = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
+                for entry in entries.sorted() {
+                    let ext = (entry as NSString).pathExtension.lowercased()
+                    if ext == "img" || ext == "ima" {
+                        return dir.appendingPathComponent(entry).path
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Stage a user-selected `.img`/`.ima` boot floppy into `~/.mister-dos-pack/dosassets/w95/Boot.img`
+    /// so non-developers never have to create `w95/Boot.img` manually.
+    static func stageBootDiskImage(from fileURL: URL) throws -> String {
+        let w95Dir = URL(fileURLWithPath: managedDosassetsRoot).appendingPathComponent("w95")
+        try FileManager.default.createDirectory(at: w95Dir, withIntermediateDirectories: true)
+        let dest = w95Dir.appendingPathComponent("Boot.img")
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.copyItem(at: fileURL, to: dest)
+        return managedDosassetsRoot
+    }
+
+    static func displayPath(_ path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.hasPrefix(home) {
+            return "~" + trimmed.dropFirst(home.count)
+        }
+        return trimmed
+    }
+
+    @MainActor
+    static func revealInFinder(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let url = URL(fileURLWithPath: trimmed)
+        if FileManager.default.fileExists(atPath: trimmed) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            let parent = url.deletingLastPathComponent()
+            if FileManager.default.fileExists(atPath: parent.path) {
+                NSWorkspace.shared.open(parent)
+            }
+        }
+    }
+}

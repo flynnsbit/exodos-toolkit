@@ -21,6 +21,7 @@ ExoDosToolkit/
 | **dosforge** | Cross-platform (Linux + Windows) CLI for creating bootable VHD/IMG images with FreeDOS / MS-DOS 6.22 / MS-DOS 7.1 / PC-DOS 7.1 (FAT32) / etc. ExoDOSConverter shells out to this — no Python package coupling. |
 | **DOS_Shareware_MyMenu** | DOS front-end (MyMenu) that auto-launches on the VHD and lets the user pick a game. The user supplies a release tarball/folder at build time; the converter consumes it as the MYMENU/ payload. |
 | **Top300_updates** | 300 hand-fixed game bats from a previous manual MiSTer Top-300 pack. **Reference only.** We mine these for patterns and encode the patterns as generic rules in ExoDOSConverter — we do NOT ship per-game data. |
+| **macos/MisterDOSPack** | Native macOS (SwiftUI) pack builder app wrapping `ExoDOSConverter` and `dosforge`. Provides searchable game selection with Genre, Release Year, and CD-ROM filters, guided one-time setup, MS-DOS 7.1 VHD builds, and Finder handoff for MiSTer ao486. Build with `macos/MisterDOSPack/scripts/build-app.sh`. |
 
 ## Current plan
 
