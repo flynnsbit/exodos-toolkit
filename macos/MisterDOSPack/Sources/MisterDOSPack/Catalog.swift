@@ -116,6 +116,128 @@ enum Catalog {
     }
 }
 
+enum TargetCore: String, CaseIterable, Identifiable {
+    case misterAO486 = "ao486"
+    case misterPCXT = "pcxt"
+    case picoMEM = "picomem"
+    case picoGUS = "picogus"
+    case picoIDE = "picoide"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .misterAO486: return "MiSTer FPGA — AO486 Core"
+        case .misterPCXT: return "MiSTer FPGA — PCXT Core (8088)"
+        case .picoMEM: return "Retro PC — PicoMEM"
+        case .picoGUS: return "Retro PC — PicoGUS"
+        case .picoIDE: return "Retro PC — PicoIDE"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .misterAO486: return "MiSTer AO486"
+        case .misterPCXT: return "MiSTer PCXT"
+        case .picoMEM: return "PicoMEM"
+        case .picoGUS: return "PicoGUS"
+        case .picoIDE: return "PicoIDE"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .misterAO486: return "cpu.fill"
+        case .misterPCXT: return "cpu"
+        case .picoMEM: return "memorychip"
+        case .picoGUS: return "waveform.circle"
+        case .picoIDE: return "externaldrive.connected.to.line.below"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .misterAO486:
+            return "486-class MiSTer core. External cd/ and floppy/ via IMGTRY/IMGSET, Sound Blaster 16 (IRQ 7), and mt32-pi MIDI."
+        case .misterPCXT:
+            return "8088/XT-class MiSTer core for early 1980s DOS titles. Disables 386+ QEMM; pair with MS-DOS 6.22 or FreeDOS."
+        case .picoMEM:
+            return "ISA PicoMEM expansion card. Uses PMINIT audio init and BIOS-attached VHD/IMG disks."
+        case .picoGUS:
+            return "ISA PicoGUS sound & CD card. Adds CDMKE.SYS + MSCDEX, PGUSINIT, and PGUSCD USB CD mounting."
+        case .picoIDE:
+            return "ISA PicoIDE optical/storage bridge. Adds CDMKE.SYS + MSCDEX and PGUSCD USB CD helpers."
+        }
+    }
+
+    var recipeTarget: String {
+        switch self {
+        case .misterAO486, .misterPCXT: return "mister"
+        case .picoMEM: return "picomem"
+        case .picoGUS: return "picogus"
+        case .picoIDE: return "picoide"
+        }
+    }
+
+    var installDestinationHint: String {
+        switch self {
+        case .misterAO486:
+            return "Copy the .vhd file and any cd/ or floppy/ folder to /media/fat/games/AO486/ on your MiSTer SD card."
+        case .misterPCXT:
+            return "Copy the .vhd and any floppy/ folder to /media/fat/games/PCXT/ on your MiSTer SD card."
+        case .picoMEM:
+            return "Copy the .vhd onto your PicoMEM microSD card and mount it as HDD0 in PicoMEM BIOS setup."
+        case .picoGUS:
+            return "Attach the .vhd to your retro PC storage and copy any cd/ images to the root of your PicoGUS FAT32 USB drive."
+        case .picoIDE:
+            return "Attach the .vhd to your retro PC and copy any cd/ images to your PicoIDE FAT32 media."
+        }
+    }
+
+    var supports386MemoryManagers: Bool {
+        self != .misterPCXT
+    }
+
+    var badgeText: String? {
+        self == .misterAO486 ? "Recommended" : nil
+    }
+}
+
+enum AudioMode: String, CaseIterable, Identifiable {
+    case sb = "sb"
+    case gus = "gus"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sb: return "Sound Blaster 16 (A220 I7 D1 H5)"
+        case .gus: return "Gravis UltraSound (GUS / PicoGUS)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .sb: return "Sound Blaster 16"
+        case .gus: return "Gravis UltraSound"
+        }
+    }
+}
+
+enum SingleGameLaunchMode: String, CaseIterable, Identifiable {
+    case direct = "auto"
+    case mymenu = "mymenu"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .direct: return "Boot straight into game (keep sound menu)"
+        case .mymenu: return "Always boot MyMenu (even for 1 game)"
+        }
+    }
+}
+
 enum DosBase: String, CaseIterable, Identifiable {
     case msdos71 = "msdos71"
     case freedos = "freedos"

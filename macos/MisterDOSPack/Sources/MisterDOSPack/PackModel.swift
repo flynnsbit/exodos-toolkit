@@ -42,7 +42,15 @@ final class PackModel: ObservableObject {
     @Published var collection: String
     @Published var dosassets: String
     @Published var output: String
+    @Published var targetCore: TargetCore
     @Published var dosBase: DosBase
+    @Published var audioMode: AudioMode
+    @Published var singleGameLaunchMode: SingleGameLaunchMode
+    @Published var saveBufferPercent: Int
+    @Published var includeQemm: Bool
+    @Published var generateReadmeAns: Bool
+    @Published var hasCompletedWizard: Bool
+    @Published var showWizard = false
     @Published var packName: String = ""
     @Published var query = ""
     @Published var filterMode: GameFilterMode = .all
@@ -109,8 +117,15 @@ final class PackModel: ObservableObject {
 
         let storedOutput = defaults.string(forKey: "output") ?? ""
         output = storedOutput.isEmpty ? "\(home)/MisterPacks" : storedOutput
-        let storedDos = defaults.string(forKey: "dosBase") ?? ""
-        dosBase = DosBase(rawValue: storedDos) ?? .msdos71
+        targetCore = TargetCore(rawValue: defaults.string(forKey: "targetCore") ?? "") ?? .misterAO486
+        dosBase = DosBase(rawValue: defaults.string(forKey: "dosBase") ?? "") ?? .msdos71
+        audioMode = AudioMode(rawValue: defaults.string(forKey: "audioMode") ?? "") ?? .sb
+        singleGameLaunchMode = SingleGameLaunchMode(rawValue: defaults.string(forKey: "singleGameLaunchMode") ?? "") ?? .direct
+        let storedBuffer = defaults.object(forKey: "saveBufferPercent") as? Int
+        saveBufferPercent = (storedBuffer != nil && storedBuffer! >= 5 && storedBuffer! <= 50) ? storedBuffer! : 10
+        includeQemm = (defaults.object(forKey: "includeQemm") as? Bool) ?? true
+        generateReadmeAns = (defaults.object(forKey: "generateReadmeAns") as? Bool) ?? true
+        hasCompletedWizard = defaults.bool(forKey: "hasCompletedWizard")
         // Never persist packName across launches so old pack names don't silently overwrite new packs.
         packName = ""
     }
@@ -121,7 +136,47 @@ final class PackModel: ObservableObject {
         defaults.set(collection, forKey: "collection")
         defaults.set(dosassets, forKey: "dosassets")
         defaults.set(output, forKey: "output")
+        defaults.set(targetCore.rawValue, forKey: "targetCore")
         defaults.set(dosBase.rawValue, forKey: "dosBase")
+        defaults.set(audioMode.rawValue, forKey: "audioMode")
+        defaults.set(singleGameLaunchMode.rawValue, forKey: "singleGameLaunchMode")
+        defaults.set(saveBufferPercent, forKey: "saveBufferPercent")
+        defaults.set(includeQemm, forKey: "includeQemm")
+        defaults.set(generateReadmeAns, forKey: "generateReadmeAns")
+        defaults.set(hasCompletedWizard, forKey: "hasCompletedWizard")
+    }
+
+    func selectTargetCore(_ core: TargetCore) {
+        targetCore = core
+        if core == .misterPCXT {
+            includeQemm = false
+            if dosBase == .msdos71 {
+                dosBase = .freedos
+            }
+            if audioMode == .gus {
+                audioMode = .sb
+            }
+        } else if core == .picoGUS {
+            audioMode = .gus
+        } else if core == .misterAO486 {
+            includeQemm = true
+            audioMode = .sb
+        }
+        save()
+        refreshEnvironment()
+    }
+
+    func completeWizard() {
+        hasCompletedWizard = true
+        showWizard = false
+        save()
+        refreshEnvironment()
+    }
+
+    func openWizardIfNeededOnLaunch() {
+        if !hasCompletedWizard && !allPreflightOK {
+            showWizard = true
+        }
     }
 
     var csvPath: String {
@@ -531,7 +586,12 @@ final class PackModel: ObservableObject {
         buildOutcome = .running(phase: "Preparing pack recipe…")
 
         let name = effectivePackName
-        let launcher = selection.count == 1 ? "none" : "mymenu"
+        let launcher: String
+        if singleGameLaunchMode == .mymenu {
+            launcher = "mymenu"
+        } else {
+            launcher = selection.count == 1 ? "none" : "mymenu"
+        }
         let outputURL = URL(fileURLWithPath: output)
         do {
             try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
@@ -548,11 +608,17 @@ final class PackModel: ObservableObject {
         let recipeURL = recipesDir.appendingPathComponent("\(safeFileName(name)).yaml")
         let titles = selectedGames.map(\.title)
         let buildDosassets = effectiveDosassetsForBuild
+        let effectiveQemm = targetCore.supports386MemoryManagers && includeQemm
         let yaml = recipeYAML(
             name: name,
             games: titles,
             launcher: launcher,
+            target: targetCore.recipeTarget,
+            audio: audioMode.rawValue,
             dosMode: dosBase.rawValue,
+            includeQemm: effectiveQemm,
+            generateReadmeAns: generateReadmeAns,
+            saveBufferPercent: saveBufferPercent,
             collection: HostTools.normalizeCollectionRoot(collection),
             output: output,
             dosassets: buildDosassets
@@ -568,10 +634,11 @@ final class PackModel: ObservableObject {
         }
 
         append("Pack: \(name) (\(titles.count) \(titles.count == 1 ? "game" : "games"))\n")
+        append("Target: \(targetCore.title)\n")
         append(launcher == "none"
             ? "Mode: Direct boot into game (sound menu preserved)\n"
             : "Mode: MyMenu multi-game launcher\n")
-        append("\(dosBase.shortLabel) · Sound Blaster 16 (IRQ 7) · ~10% free space · external CD/floppy media\n\n")
+        append("\(dosBase.shortLabel) · \(audioMode.shortLabel) · ~\(saveBufferPercent)% free space · external CD/floppy media\n\n")
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: python)
@@ -739,13 +806,18 @@ final class PackModel: ObservableObject {
         name: String,
         games: [String],
         launcher: String,
+        target: String,
+        audio: String,
         dosMode: String,
+        includeQemm: Bool,
+        generateReadmeAns: Bool,
+        saveBufferPercent: Int,
         collection: String,
         output: String,
         dosassets: String
     ) -> String {
         var lines = [
-            "# MiSTer DOS Pack. Sound Blaster menu kept, CD images beside the VHD.",
+            "# MiSTer DOS Pack recipe.",
             "name: \(yamlQuote(name))",
             "collection: \(yamlQuote(collection))",
             "output: \(yamlQuote(output))",
@@ -758,11 +830,13 @@ final class PackModel: ObservableObject {
         lines.append(contentsOf: [
             "options:",
             "  launcher: \(launcher)",
-            "  target: mister",
-            "  audio: sb",
+            "  target: \(target)",
+            "  audio: \(audio)",
+            "  prefer_gus: \(audio == "gus" ? "true" : "false")",
             "  dos: \(dosMode)",
-            "  generate_readme_ans: true",
-            "  save_buffer_percent: 10",
+            "  include_qemm: \(includeQemm ? "true" : "false")",
+            "  generate_readme_ans: \(generateReadmeAns ? "true" : "false")",
+            "  save_buffer_percent: \(saveBufferPercent)",
             "",
         ])
         return lines.joined(separator: "\n")

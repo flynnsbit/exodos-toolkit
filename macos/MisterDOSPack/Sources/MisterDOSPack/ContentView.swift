@@ -25,6 +25,14 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
+                    model.showWizard = true
+                } label: {
+                    Label("Setup Wizard", systemImage: "wand.and.stars")
+                }
+                .help("Run the guided setup and configuration wizard")
+            }
+            ToolbarItem(placement: .automatic) {
+                Button {
                     openSettings()
                 } label: {
                     Label("Settings", systemImage: "gearshape")
@@ -35,6 +43,10 @@ struct ContentView: View {
         .onAppear {
             model.reloadCatalog()
             model.refreshEnvironment()
+            model.openWizardIfNeededOnLaunch()
+        }
+        .sheet(isPresented: $model.showWizard) {
+            SetupWizardView(model: model)
         }
         .sheet(isPresented: $confirmSetupSheet) {
             ToolSetupSheet(model: model, isPresented: $confirmSetupSheet)
@@ -466,16 +478,15 @@ struct ContentView: View {
                 }
 
                 HStack(spacing: 12) {
+                    specPill(model.targetCore.shortLabel, icon: model.targetCore.icon)
                     specPill(model.dosBase.shortLabel, icon: "internaldrive")
-                    specPill("Sound Blaster 16", icon: "speaker.wave.2")
-                    specPill("~10% Free Space", icon: "chart.pie")
+                    specPill(model.audioMode.shortLabel, icon: "speaker.wave.2")
+                    specPill("~\(model.saveBufferPercent)% Free Space", icon: "chart.pie")
                     if model.selectedCDCount > 0 {
                         specPill(
-                            "\(model.selectedCDCount) CD \(model.selectedCDCount == 1 ? "Game" : "Games") (external cd/)",
+                            "\(model.selectedCDCount) CD \(model.selectedCDCount == 1 ? "Game" : "Games")",
                             icon: "opticaldisc"
                         )
-                    } else {
-                        specPill("External CD / Floppy", icon: "opticaldisc")
                     }
                 }
                 .padding(.top, 2)
@@ -490,11 +501,11 @@ struct ContentView: View {
         if model.selection.isEmpty {
             label = "No games picked"
             color = .secondary
-        } else if model.selection.count == 1 {
+        } else if model.selection.count == 1 && model.singleGameLaunchMode == .direct {
             label = "Direct Boot · Sound Menu Kept"
             color = .accentColor
         } else {
-            label = "MyMenu · \(model.selection.count) Games"
+            label = "MyMenu · \(model.selection.count) \(model.selection.count == 1 ? "Game" : "Games")"
             color = .indigo
         }
         return Text(label)
@@ -506,7 +517,7 @@ struct ContentView: View {
     }
 
     private var bootBehaviorSummary: String {
-        if model.selection.count == 1, let game = model.selectedGames.first {
+        if model.selection.count == 1 && model.singleGameLaunchMode == .direct, let game = model.selectedGames.first {
             return "Boots straight into \(game.displayName) and keeps its sound card menu. Any CD or floppy images are placed beside the VHD."
         }
         return "Boots into MyMenu with a README.ANS info page for each highlighted game. Any CD or floppy images are placed beside the VHD."
@@ -598,6 +609,23 @@ struct ContentView: View {
                     }
 
                     GridRow {
+                        Text("Target core")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 110, alignment: .trailing)
+                        Picker("Target core", selection: Binding(
+                            get: { model.targetCore },
+                            set: { model.selectTargetCore($0) }
+                        )) {
+                            ForEach(TargetCore.allCases) { core in
+                                Text(core.title).tag(core)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 320, alignment: .leading)
+                    }
+
+                    GridRow {
                         Text("DOS base")
                             .foregroundStyle(.secondary)
                             .frame(width: 110, alignment: .trailing)
@@ -668,6 +696,10 @@ struct ContentView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button("Setup Wizard…") {
+                        model.showWizard = true
+                    }
+                    .controlSize(.small)
                     if allOK {
                         Button(model.showSetupDetails ? "Hide" : "Configure…") {
                             withAnimation(.easeInOut(duration: 0.15)) {
@@ -825,8 +857,8 @@ struct ContentView: View {
             InlineBanner(
                 icon: "checkmark.seal.fill",
                 tint: .green,
-                title: "Pack ready for MiSTer!",
-                message: "Copy the .vhd file and any cd/ or floppy/ folder from \(HostTools.displayPath(packDir)) to /media/fat/games/AO486/ on your MiSTer SD card."
+                title: "Pack ready for \(model.targetCore.shortLabel)!",
+                message: "\(model.targetCore.installDestinationHint) (\(HostTools.displayPath(packDir)))"
             ) {
                 Button("Reveal in Finder") {
                     HostTools.revealInFinder(revealTarget)
@@ -1382,6 +1414,36 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Target & Pack Defaults") {
+                Picker("Target core", selection: Binding(
+                    get: { model.targetCore },
+                    set: { model.selectTargetCore($0) }
+                )) {
+                    ForEach(TargetCore.allCases) { core in
+                        Text(core.title).tag(core)
+                    }
+                }
+                Picker("DOS base", selection: $model.dosBase) {
+                    ForEach(DosBase.allCases) { base in
+                        Text(base.menuTitle).tag(base)
+                    }
+                }
+                Picker("Default audio", selection: $model.audioMode) {
+                    ForEach(AudioMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                Picker("Single-game boot", selection: $model.singleGameLaunchMode) {
+                    ForEach(SingleGameLaunchMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                Stepper("Free space buffer: \(model.saveBufferPercent)%", value: $model.saveBufferPercent, in: 5...30, step: 5)
+                Toggle("Include QEMM386 memory profile", isOn: $model.includeQemm)
+                    .disabled(!model.targetCore.supports386MemoryManagers)
+                Toggle("Generate MyMenu README.ANS info pages", isOn: $model.generateReadmeAns)
+            }
+
             Section("Locations") {
                 settingsPathRow("eXoDOS folder", text: $model.collection, field: .collection)
                 settingsPathRow("DOS boot media", text: $model.dosassets, field: .dosassets)
@@ -1406,10 +1468,19 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 340)
+        .frame(width: 580, height: 500)
         .onChange(of: model.collection) { _, _ in model.save() }
         .onChange(of: model.dosassets) { _, _ in model.save() }
         .onChange(of: model.output) { _, _ in model.save() }
+        .onChange(of: model.dosBase) { _, _ in
+            model.save()
+            model.refreshEnvironment()
+        }
+        .onChange(of: model.audioMode) { _, _ in model.save() }
+        .onChange(of: model.singleGameLaunchMode) { _, _ in model.save() }
+        .onChange(of: model.saveBufferPercent) { _, _ in model.save() }
+        .onChange(of: model.includeQemm) { _, _ in model.save() }
+        .onChange(of: model.generateReadmeAns) { _, _ in model.save() }
         .onChange(of: model.converter) { _, _ in
             model.save()
             model.reloadCatalog()
