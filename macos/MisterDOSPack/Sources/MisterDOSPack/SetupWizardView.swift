@@ -587,6 +587,28 @@ struct SetupWizardView: View {
                     }
 
                     Toggle("Generate MyMenu README.ANS game info cards", isOn: $model.generateReadmeAns)
+
+                    if model.generateReadmeAns {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Default preview view")
+                                    .font(.callout.weight(.medium))
+                                Spacer()
+                                Picker("Default preview view", selection: $model.readmePreviewStyle) {
+                                    ForEach(ReadmePreviewStyle.allCases) { style in
+                                        Text(style.title).tag(style)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(width: 240)
+                            }
+                            Text(model.readmePreviewStyle.summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.leading, 20)
+                    }
                 }
                 .padding(6)
             }
@@ -614,6 +636,7 @@ struct SetupWizardView: View {
         .onChange(of: model.saveBufferPercent) { _, _ in model.save() }
         .onChange(of: model.includeQemm) { _, _ in model.save() }
         .onChange(of: model.generateReadmeAns) { _, _ in model.save() }
+        .onChange(of: model.readmePreviewStyle) { _, _ in model.save() }
     }
 
     // MARK: - Footer & Helpers

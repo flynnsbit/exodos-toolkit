@@ -7,9 +7,17 @@ enum PathField: String, Identifiable {
     var id: String { rawValue }
 }
 
+enum PreviewTab: String, CaseIterable, Identifiable {
+    case readme = "README.ANS"
+    case readme2 = "README2.ANS"
+    case boxArt = "Box Art"
+    var id: String { rawValue }
+}
+
 struct ContentView: View {
     @ObservedObject var model: PackModel
     @State private var confirmSetupSheet = false
+    @State private var previewTab: PreviewTab = .readme
     @State private var showGenresPopover = false
     @State private var showYearsPopover = false
     @Environment(\.openSettings) private var openSettings
@@ -50,6 +58,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $confirmSetupSheet) {
             ToolSetupSheet(model: model, isPresented: $confirmSetupSheet)
+        }
+        .sheet(isPresented: $model.showAnsiPreviewSheet) {
+            AnsiPreviewSheet(model: model, initialTab: previewTab)
         }
     }
 
@@ -106,7 +117,9 @@ struct ContentView: View {
                     GameRow(
                         game: game,
                         isSelected: model.selection.contains(game.title),
-                        onToggle: { model.toggleSelection(game) }
+                        isPreviewed: model.previewedGameTitle == game.title || model.previewedGameTitle == game.displayName,
+                        onToggle: { model.toggleSelection(game) },
+                        onPreview: { model.loadAnsiPreview(for: game, openSheet: false) }
                     )
                 }
                 .listStyle(.sidebar)
@@ -422,6 +435,9 @@ struct ContentView: View {
 
                     packOverviewCard
                     packOutputCard
+                    if model.generateReadmeAns {
+                        ansiPreviewCard
+                    }
                     setupReadinessCard
                     buildActionSection
                     buildResultBanner
@@ -481,6 +497,9 @@ struct ContentView: View {
                     specPill(model.targetCore.shortLabel, icon: model.targetCore.icon)
                     specPill(model.dosBase.shortLabel, icon: "internaldrive")
                     specPill(model.audioMode.shortLabel, icon: "speaker.wave.2")
+                    if model.generateReadmeAns {
+                        specPill(model.readmePreviewStyle.shortLabel, icon: model.readmePreviewStyle == .art ? "paintbrush.pointed" : "doc.text")
+                    }
                     specPill("~\(model.saveBufferPercent)% Free Space", icon: "chart.pie")
                     if model.selectedCDCount > 0 {
                         specPill(
@@ -646,6 +665,29 @@ struct ContentView: View {
                         }
                     }
 
+                    if model.generateReadmeAns {
+                        GridRow {
+                            Text("Default preview")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Picker("Default preview", selection: $model.readmePreviewStyle) {
+                                    ForEach(ReadmePreviewStyle.allCases) { style in
+                                        Text(style.title).tag(style)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(maxWidth: 260, alignment: .leading)
+
+                                Text(model.readmePreviewStyle.summary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+
                     GridRow {
                         Text("Save packs to")
                             .foregroundStyle(.secondary)
@@ -672,6 +714,240 @@ struct ContentView: View {
         .onChange(of: model.dosBase) { _, _ in
             model.save()
             model.refreshEnvironment()
+        }
+        .onChange(of: model.readmePreviewStyle) { _, _ in model.save() }
+        .onChange(of: model.aiAnsiProvider) { _, _ in model.save() }
+        .onChange(of: model.aiAnsiApiKey) { _, _ in model.save() }
+        .onChange(of: model.aiAnsiModel) { _, _ in model.save() }
+        .onChange(of: model.aiAnsiEndpoint) { _, _ in model.save() }
+    }
+
+    // MARK: - 2b. Live MyMenu ANSI Preview Card
+
+    private var activeInlinePreviewStyle: ReadmePreviewStyle {
+        if previewTab == .readme2 {
+            return model.readmePreviewStyle == .art ? .metadata : .art
+        }
+        return model.readmePreviewStyle
+    }
+
+    private var activeInlinePreviewImage: NSImage? {
+        switch previewTab {
+        case .boxArt:
+            return model.previewBoxArtImage
+        case .readme, .readme2:
+            return activeInlinePreviewStyle == .art ? model.previewArtImage : model.previewMetadataImage
+        }
+    }
+
+    private var previewBoxArtCaption: String {
+        guard let path = model.previewBoxArtPath else {
+            return "Original Box Art"
+        }
+        let url = URL(fileURLWithPath: path)
+        let folder = url.deletingLastPathComponent().lastPathComponent
+        return "Original Box Art · \(folder)/\(url.lastPathComponent)"
+    }
+
+    private var ansiPreviewCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    Label("MyMenu ANSI Preview", systemImage: "tv")
+                        .font(.headline)
+                    if let title = model.previewedGameTitle {
+                        Text("· \(title)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer()
+                    Picker("Screen", selection: $previewTab) {
+                        Text("README.ANS").tag(PreviewTab.readme)
+                        Text("README2.ANS").tag(PreviewTab.readme2)
+                        Text("Box Art").tag(PreviewTab.boxArt)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 280)
+                    .help("Compare README.ANS, Tab fullscreen README2.ANS, and the original eXoDOS Box Art")
+
+                    Button {
+                        if model.previewedGameTitle == nil,
+                           let candidate = model.selectedGames.first ?? model.games.first(where: { $0.title.hasPrefix("DOOM (1993)") }) ?? model.games.first {
+                            model.loadAnsiPreview(for: candidate, openSheet: true)
+                        } else {
+                            model.showAnsiPreviewSheet = true
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Open full-size preview")
+                }
+
+                if model.previewLoading || model.previewAiEnhancing {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(model.previewAiEnhancing
+                             ? "AI Master ANSI Artist is crafting custom 90s art for \(model.previewedGameTitle ?? "game")…"
+                             : "Rendering 90s TheDraw ANSI for \(model.previewedGameTitle ?? "game")…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .background(Color.black.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+                } else if previewTab == .boxArt && model.previewedGameTitle != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let boxImg = model.previewBoxArtImage {
+                            Image(nsImage: boxImg)
+                                .interpolation(.high)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: .infinity, maxHeight: 320)
+                                .padding(10)
+                                .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                                )
+                                .onTapGesture {
+                                    model.showAnsiPreviewSheet = true
+                                }
+                        } else {
+                            VStack(spacing: 6) {
+                                Image(systemName: "photo.on.rectangle.angled")
+                                    .font(.title2)
+                                    .foregroundStyle(.secondary)
+                                Text("No Box Art Found in eXoDOS")
+                                    .font(.callout.weight(.medium))
+                                Text("Mount your eXoDOS drive with Images/MS-DOS/Box - Front/ to view original cover art for this title.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 180)
+                            .padding()
+                            .background(Color.black.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+                        }
+
+                        HStack(spacing: 8) {
+                            Text(previewBoxArtCaption)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            if let boxPath = model.previewBoxArtPath {
+                                Button("Reveal in Finder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: boxPath)])
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                            }
+                            Button {
+                                model.enhanceCurrentPreviewWithAI()
+                            } label: {
+                                Label("AI Artist", systemImage: "sparkles")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .disabled(model.previewAiEnhancing)
+                            .help("Generate bespoke 90s ANSI art inspired by this box cover")
+                        }
+                    }
+                } else if let img = activeInlinePreviewImage {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Image(nsImage: img)
+                            .interpolation(.none)
+                            .resizable()
+                            .aspectRatio(640.0 / 400.0, contentMode: .fit)
+                            .padding(8)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                            )
+                            .onTapGesture {
+                                model.showAnsiPreviewSheet = true
+                            }
+
+                        HStack(spacing: 8) {
+                            Text(previewTab == .readme2
+                                 ? "README2.ANS (Tab · \(activeInlinePreviewStyle.title))"
+                                 : "README.ANS (Default · \(activeInlinePreviewStyle.title))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if model.previewIsAiEnhanced {
+                                Text("AI Artist")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.purple.opacity(0.18), in: Capsule())
+                                    .foregroundStyle(.purple)
+                            }
+                            Spacer()
+                            if model.previewIsAiEnhanced {
+                                Button("Reset") {
+                                    model.resetCurrentPreviewFromAI()
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                            }
+                            Button {
+                                model.enhanceCurrentPreviewWithAI()
+                            } label: {
+                                Label("AI Artist", systemImage: "sparkles")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .disabled(model.previewAiEnhancing)
+                            .help("Generate bespoke 90s ANSI art for this game with Gemini or Local LLM (configure in Settings ⌘,)")
+                        }
+                        if let err = model.previewError {
+                            Text(err)
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                } else if let err = model.previewError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    HStack(spacing: 12) {
+                        Image(systemName: "eye")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("See the exact CP437 VGA ANSI art that will ship in your VHD.")
+                                .font(.callout)
+                            Text("Click the eye icon on any game on the left, or pick a game to preview automatically.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Preview Sample") {
+                            if let candidate = model.selectedGames.first
+                                ?? model.games.first(where: { $0.title.contains("Monkey Island, The (1990)") })
+                                ?? model.games.first(where: { $0.title.hasPrefix("DOOM (1993)") })
+                                ?? model.games.first {
+                                model.loadAnsiPreview(for: candidate, openSheet: false)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(6)
         }
     }
 
@@ -1077,44 +1353,62 @@ struct ContentView: View {
 private struct GameRow: View {
     let game: Game
     let isSelected: Bool
+    let isPreviewed: Bool
     let onToggle: () -> Void
+    let onPreview: () -> Void
+    @State private var isHovering = false
 
     var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: 8) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                    .imageScale(.medium)
+        HStack(spacing: 4) {
+            Button(action: onToggle) {
+                HStack(spacing: 8) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                        .imageScale(.medium)
 
-                Text(game.displayName)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(.primary)
+                    Text(game.displayName)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(.primary)
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 4)
 
-                if game.hasCD {
-                    Image(systemName: "opticaldisc")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    if game.hasCD {
+                        Image(systemName: "opticaldisc")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let year = game.year {
+                        Text(year)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .layoutPriority(1)
+                    }
                 }
-
-                if let year = game.year {
-                    Text(year)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .layoutPriority(1)
-                }
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 3)
-            .padding(.horizontal, 4)
-            .background(
-                isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 5)
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if isHovering || isPreviewed {
+                Button(action: onPreview) {
+                    Image(systemName: isPreviewed ? "eye.fill" : "eye")
+                        .font(.caption)
+                        .foregroundStyle(isPreviewed ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Preview MyMenu ANSI art for \(game.displayName)")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 3)
+        .padding(.horizontal, 4)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 5)
+        )
+        .onHover { hovering in
+            isHovering = hovering
+        }
         .help(rowHelpText)
     }
 
@@ -1414,76 +1708,102 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Target & Pack Defaults") {
-                Picker("Target core", selection: Binding(
-                    get: { model.targetCore },
-                    set: { model.selectTargetCore($0) }
-                )) {
-                    ForEach(TargetCore.allCases) { core in
-                        Text(core.title).tag(core)
-                    }
-                }
-                Picker("DOS base", selection: $model.dosBase) {
-                    ForEach(DosBase.allCases) { base in
-                        Text(base.menuTitle).tag(base)
-                    }
-                }
-                Picker("Default audio", selection: $model.audioMode) {
-                    ForEach(AudioMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                Picker("Single-game boot", selection: $model.singleGameLaunchMode) {
-                    ForEach(SingleGameLaunchMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                Stepper("Free space buffer: \(model.saveBufferPercent)%", value: $model.saveBufferPercent, in: 5...30, step: 5)
-                Toggle("Include QEMM386 memory profile", isOn: $model.includeQemm)
-                    .disabled(!model.targetCore.supports386MemoryManagers)
-                Toggle("Generate MyMenu README.ANS info pages", isOn: $model.generateReadmeAns)
-            }
-
-            Section("Locations") {
-                settingsPathRow("eXoDOS folder", text: $model.collection, field: .collection)
-                settingsPathRow("DOS boot media", text: $model.dosassets, field: .dosassets)
-                settingsPathRow("Save packs to", text: $model.output, field: .output)
-            }
-
-            Section("Advanced (Developer)") {
-                settingsPathRow("ExoDOSConverter", text: $model.converter, field: .converter)
-                HStack {
-                    Button("Reload Game Catalog") {
-                        model.reloadCatalog()
-                    }
-                    Button("Refresh Tool Checks") {
-                        model.refreshEnvironment()
-                    }
-                    Spacer()
-                    Button("Re-run Tool Setup") {
-                        model.installTools()
-                    }
-                    .disabled(model.running)
-                }
-            }
+            targetDefaultsSection
+            AiArtistSettingsSection(model: model)
+            locationsSection
+            advancedSection
         }
         .formStyle(.grouped)
-        .frame(width: 580, height: 500)
-        .onChange(of: model.collection) { _, _ in model.save() }
-        .onChange(of: model.dosassets) { _, _ in model.save() }
-        .onChange(of: model.output) { _, _ in model.save() }
-        .onChange(of: model.dosBase) { _, _ in
-            model.save()
-            model.refreshEnvironment()
+        .frame(width: 610, height: 680)
+        .onAppear {
+            if model.aiAnsiProvider != .off {
+                model.refreshAiModels(userTriggered: false)
+            }
         }
-        .onChange(of: model.audioMode) { _, _ in model.save() }
-        .onChange(of: model.singleGameLaunchMode) { _, _ in model.save() }
-        .onChange(of: model.saveBufferPercent) { _, _ in model.save() }
-        .onChange(of: model.includeQemm) { _, _ in model.save() }
-        .onChange(of: model.generateReadmeAns) { _, _ in model.save() }
-        .onChange(of: model.converter) { _, _ in
-            model.save()
-            model.reloadCatalog()
+        .onDisappear { model.save() }
+    }
+
+    private var targetDefaultsSection: some View {
+        Section("Target & Pack Defaults") {
+            Picker("Target core", selection: Binding(
+                get: { model.targetCore },
+                set: { model.selectTargetCore($0) }
+            )) {
+                ForEach(TargetCore.allCases) { core in
+                    Text(core.title).tag(core)
+                }
+            }
+            Picker("DOS base", selection: $model.dosBase) {
+                ForEach(DosBase.allCases) { base in
+                    Text(base.menuTitle).tag(base)
+                }
+            }
+            .onChange(of: model.dosBase) { _, _ in
+                model.save()
+                model.refreshEnvironment()
+            }
+            Picker("Default audio", selection: $model.audioMode) {
+                ForEach(AudioMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .onChange(of: model.audioMode) { _, _ in model.save() }
+            Picker("Single-game boot", selection: $model.singleGameLaunchMode) {
+                ForEach(SingleGameLaunchMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .onChange(of: model.singleGameLaunchMode) { _, _ in model.save() }
+            Stepper("Free space buffer: \(model.saveBufferPercent)%", value: $model.saveBufferPercent, in: 5...30, step: 5)
+                .onChange(of: model.saveBufferPercent) { _, _ in model.save() }
+            Toggle("Include QEMM386 memory profile", isOn: $model.includeQemm)
+                .disabled(!model.targetCore.supports386MemoryManagers)
+                .onChange(of: model.includeQemm) { _, _ in model.save() }
+            Toggle("Generate MyMenu README.ANS info pages", isOn: $model.generateReadmeAns)
+                .onChange(of: model.generateReadmeAns) { _, _ in model.save() }
+            if model.generateReadmeAns {
+                Picker("Default preview", selection: $model.readmePreviewStyle) {
+                    ForEach(ReadmePreviewStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: model.readmePreviewStyle) { _, _ in model.save() }
+            }
+        }
+    }
+
+    private var locationsSection: some View {
+        Section("Locations") {
+            settingsPathRow("eXoDOS folder", text: $model.collection, field: .collection)
+                .onChange(of: model.collection) { _, _ in model.save() }
+            settingsPathRow("DOS boot media", text: $model.dosassets, field: .dosassets)
+                .onChange(of: model.dosassets) { _, _ in model.save() }
+            settingsPathRow("Save packs to", text: $model.output, field: .output)
+                .onChange(of: model.output) { _, _ in model.save() }
+        }
+    }
+
+    private var advancedSection: some View {
+        Section("Advanced (Developer)") {
+            settingsPathRow("ExoDOSConverter", text: $model.converter, field: .converter)
+                .onChange(of: model.converter) { _, _ in
+                    model.save()
+                    model.reloadCatalog()
+                }
+            HStack {
+                Button("Reload Game Catalog") {
+                    model.reloadCatalog()
+                }
+                Button("Refresh Tool Checks") {
+                    model.refreshEnvironment()
+                }
+                Spacer()
+                Button("Re-run Tool Setup") {
+                    model.installTools()
+                }
+                .disabled(model.running)
+            }
         }
     }
 
@@ -1511,5 +1831,197 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+private struct AiArtistSettingsSection: View {
+    @ObservedObject var model: PackModel
+    @State private var isCustomModel = false
+
+    private static let customTag = "__custom_model__"
+
+    private var modelPickerSelection: Binding<String> {
+        Binding(
+            get: {
+                if isCustomModel { return Self.customTag }
+                let options = model.effectiveAiModelOptions
+                let current = model.aiAnsiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                if current.isEmpty {
+                    return options.first?.id ?? Self.customTag
+                }
+                if options.contains(where: { $0.id == current }) {
+                    return current
+                }
+                return Self.customTag
+            },
+            set: { newValue in
+                if newValue == Self.customTag {
+                    isCustomModel = true
+                } else {
+                    isCustomModel = false
+                    model.aiAnsiModel = newValue
+                    model.save()
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        Section("AI ANSI Artist (Optional)") {
+            Picker("Provider", selection: Binding(
+                get: { model.aiAnsiProvider },
+                set: {
+                    isCustomModel = false
+                    model.selectAiProvider($0)
+                }
+            )) {
+                ForEach(AiAnsiProvider.allCases) { p in
+                    Text(p.title).tag(p)
+                }
+            }
+
+            if model.aiAnsiProvider == .antigravityCLI {
+                Text("Uses your signed-in Antigravity CLI (~/.local/bin/agy) and subscription + Nano Banana to re-illustrate each game's real eXoDOS box art into DOS VGA ANSI — no API key or Cloud Billing required.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if model.aiAnsiProvider == .gemini {
+                LabeledContent("Gemini API Key") {
+                    HStack(spacing: 6) {
+                        SecureField("Paste AIza… key from Google AI Studio", text: $model.aiAnsiApiKey)
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                            .onChange(of: model.aiAnsiApiKey) { _, newValue in
+                                model.save()
+                                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if trimmed.count >= 25 {
+                                    model.refreshAiModels(userTriggered: false)
+                                }
+                            }
+                        Button {
+                            if let url = URL(string: "https://aistudio.google.com/apikey") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Label("Get Key", systemImage: "arrow.up.right.square")
+                        }
+                        .controlSize(.small)
+                        .help("Open Google AI Studio to create or copy your Gemini API key")
+                    }
+                }
+                Toggle("Only show models free with my key", isOn: Binding(
+                    get: { model.aiGeminiFreeTierOnly },
+                    set: {
+                        isCustomModel = false
+                        model.setGeminiFreeTierOnly($0)
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .help("Live-tests your API key and hides paid-only Gemini models that return free-tier quota errors.")
+            } else if model.aiAnsiProvider == .localOpenAI {
+                LabeledContent("Server Endpoint") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        TextField("http://127.0.0.1:1337/v1", text: $model.aiAnsiEndpoint)
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                            .onChange(of: model.aiAnsiEndpoint) { _, _ in model.save() }
+                        HStack(spacing: 6) {
+                            endpointPresetButton("Osaurus (:1337)", url: "http://127.0.0.1:1337/v1")
+                            endpointPresetButton("Ollama (:11434)", url: "http://127.0.0.1:11434/v1")
+                            endpointPresetButton("LM Studio (:1234)", url: "http://127.0.0.1:1234/v1")
+                        }
+                    }
+                }
+                SecureField("API Key (optional for local)", text: $model.aiAnsiApiKey)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: model.aiAnsiApiKey) { _, _ in model.save() }
+            }
+
+            if model.aiAnsiProvider != .off {
+                LabeledContent("Model") {
+                    HStack(spacing: 6) {
+                        Picker("Model", selection: modelPickerSelection) {
+                            ForEach(model.effectiveAiModelOptions) { option in
+                                Text(option.label).tag(option.id)
+                            }
+                            Divider()
+                            Text("Custom Model ID…").tag(Self.customTag)
+                        }
+                        .labelsHidden()
+
+                        Button {
+                            model.refreshAiModels(userTriggered: true, forceFreeTierProbe: model.aiGeminiFreeTierOnly)
+                        } label: {
+                            if model.aiModelsLoading {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .frame(width: 14, height: 14)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(model.aiModelsLoading)
+                        .help("Fetch available models from \(model.aiAnsiProvider.title)")
+                    }
+                }
+
+                if modelPickerSelection.wrappedValue == Self.customTag {
+                    TextField("Custom Model ID", text: $model.aiAnsiModel)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: model.aiAnsiModel) { _, _ in model.save() }
+                }
+
+                Picker("AI Art Layout", selection: $model.aiAnsiLayout) {
+                    ForEach(AiAnsiLayout.allCases) { layout in
+                        Text(layout.title).tag(layout)
+                    }
+                }
+                .onChange(of: model.aiAnsiLayout) { _, _ in model.save() }
+
+                Picker("AI Title Style", selection: $model.aiAnsiTitleStyle) {
+                    ForEach(AiAnsiTitleStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .onChange(of: model.aiAnsiTitleStyle) { _, _ in model.save() }
+
+                HStack {
+                    Button("Use Best Quality Defaults (80×25 · TheDraw · Neon High)") {
+                        model.restoreBestAiDefaults()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Spacer()
+                }
+
+                if let status = model.aiModelsStatus, !status.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: model.aiModelsStatusIsError
+                            ? "exclamationmark.triangle.fill"
+                            : (status.hasPrefix("Connected") ? "checkmark.circle.fill" : "info.circle"))
+                            .foregroundStyle(model.aiModelsStatusIsError
+                                ? .orange
+                                : (status.hasPrefix("Connected") ? .green : .secondary))
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(model.aiModelsStatusIsError ? .orange : .secondary)
+                    }
+                }
+
+                Text("Automatically sends the game's eXoDOS box art as visual inspiration. Models marked 🎨 generate bespoke retro VGA illustrations mastered into DOS-safe CP437 ANSI + 90s TheDraw fonts (requires AI Studio billing). All AI screens cache locally for VHD builds.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func endpointPresetButton(_ title: String, url: String) -> some View {
+        Button(title) {
+            model.aiAnsiEndpoint = url
+            model.save()
+            model.refreshAiModels(userTriggered: true)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
     }
 }

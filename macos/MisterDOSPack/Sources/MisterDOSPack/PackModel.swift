@@ -22,6 +22,161 @@ enum CDFilterMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum ReadmePreviewStyle: String, CaseIterable, Identifiable {
+    case art = "art"
+    case metadata = "metadata"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .art: return "90s ANSI Art"
+        case .metadata: return "Metadata Card"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .art: return "Art Preview"
+        case .metadata: return "Metadata Preview"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .art:
+            return "1990s TheDraw (.TDF) typography + layered DOS VGA ANSI scenes in README.ANS (full metadata in README2.ANS)."
+        case .metadata:
+            return "Structured title, year, developer, genre & synopsis in README.ANS (90s ANSI art in README2.ANS)."
+        }
+    }
+}
+
+struct AiModelOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+    var isImageModel: Bool = false
+    var knownFreeTier: Bool = false
+}
+
+enum AiAnsiLayout: String, CaseIterable, Identifiable {
+    case full80 = "full80"
+    case split40 = "split40"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .full80: return "Full 80×25 Poster (Recommended)"
+        case .split40: return "Split 40×25 Art + Dossier"
+        }
+    }
+}
+
+enum AiAnsiTitleStyle: String, CaseIterable, Identifiable {
+    case thedraw = "thedraw"
+    case integrated = "integrated"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .thedraw: return "1990s TheDraw (.TDF) · Maximized & Art-Matched (Recommended)"
+        case .integrated: return "AI Painted Box-Art Logo"
+        }
+    }
+}
+
+enum AiAnsiProvider: String, CaseIterable, Identifiable {
+    case off = "off"
+    case antigravityCLI = "agy"
+    case gemini = "gemini"
+    case localOpenAI = "openai"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "Off (90s TheDraw Studio)"
+        case .antigravityCLI: return "Antigravity CLI (Subscription · Nano Banana)"
+        case .gemini: return "Gemini API (API Key)"
+        case .localOpenAI: return "Local LLM (Osaurus / Ollama)"
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .off: return ""
+        case .antigravityCLI: return "gemini-4-neon-high"
+        case .gemini: return "gemini-3-pro-image"
+        case .localOpenAI:
+            return Self.discoveredLocalMLXModels().first?.id ?? "qwen2.5-coder:14b"
+        }
+    }
+
+    var presetModels: [AiModelOption] {
+        switch self {
+        case .off:
+            return []
+        case .antigravityCLI:
+            return [
+                AiModelOption(id: "gemini-4-neon-high", label: "🎨 Nano Banana via Gemini 4 Neon (High · Best Quality · Recommended)", isImageModel: true, knownFreeTier: true),
+                AiModelOption(id: "gemini-4-hydrogen-low", label: "🎨 Nano Banana via Gemini 4 Hydrogen (Fast)", isImageModel: true, knownFreeTier: true),
+                AiModelOption(id: "gemini-4-neon-low", label: "🎨 Nano Banana via Gemini 4 Neon (Low)", isImageModel: true, knownFreeTier: true),
+                AiModelOption(id: "gemini-4-carbon-medium", label: "🎨 Nano Banana via Gemini 4 Carbon (Medium)", isImageModel: true, knownFreeTier: true),
+            ]
+        case .gemini:
+            return [
+                AiModelOption(id: "gemini-3-pro-image", label: "🎨 Gemini 3 Pro Image (Best Art · Box-Art Guided · Paid)", isImageModel: true, knownFreeTier: false),
+                AiModelOption(id: "gemini-nano-banana-3", label: "🎨 Nano Banana 3 (Best Art · Box-Art Guided · Paid)", isImageModel: true, knownFreeTier: false),
+                AiModelOption(id: "gemini-3.1-flash-image", label: "🎨 Gemini 3.1 Flash Image (Fast Box-Art Guided · Paid)", isImageModel: true, knownFreeTier: false),
+                AiModelOption(id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (Box-Art Multimodal · Free)", isImageModel: false, knownFreeTier: true),
+                AiModelOption(id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Box-Art Multimodal · Free)", isImageModel: false, knownFreeTier: true),
+                AiModelOption(id: "gemini-3-flash-preview", label: "Gemini 3 Flash (Fast ~2s · Free)", isImageModel: false, knownFreeTier: true),
+                AiModelOption(id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Instant ~1.5s · Free)", isImageModel: false, knownFreeTier: true),
+                AiModelOption(id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite (Instant ~1.5s · Free)", isImageModel: false, knownFreeTier: true),
+                AiModelOption(id: "gemini-4-neon", label: "Gemini 4 Neon (Paid Tier)", isImageModel: false, knownFreeTier: false),
+                AiModelOption(id: "gemini-4-carbon", label: "Gemini 4 Carbon (Paid Tier)", isImageModel: false, knownFreeTier: false),
+                AiModelOption(id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview (Paid Tier)", isImageModel: false, knownFreeTier: false),
+            ]
+        case .localOpenAI:
+            var options = Self.discoveredLocalMLXModels()
+            let fallbacks = [
+                AiModelOption(id: "qwen2.5-coder:14b", label: "qwen2.5-coder:14b (Ollama)"),
+                AiModelOption(id: "llama3.3:latest", label: "llama3.3:latest (Ollama)"),
+                AiModelOption(id: "gemma3:12b", label: "gemma3:12b (Ollama)"),
+            ]
+            let existing = Set(options.map(\.id))
+            for fb in fallbacks where !existing.contains(fb.id) {
+                options.append(fb)
+            }
+            return options
+        }
+    }
+
+    static func discoveredLocalMLXModels() -> [AiModelOption] {
+        let fm = FileManager.default
+        let roots = [
+            "\(HostTools.home)/MLXModels/OsaurusAI",
+            "\(HostTools.home)/MLXModels",
+        ]
+        var seen = Set<String>()
+        var found: [AiModelOption] = []
+        for root in roots {
+            guard let items = try? fm.contentsOfDirectory(atPath: root) else { continue }
+            for name in items.sorted() {
+                if name.hasPrefix(".") || name == "OsaurusAI" { continue }
+                let full = "\(root)/\(name)"
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue, seen.insert(name).inserted {
+                    found.append(AiModelOption(id: name, label: "\(name) (Local MLX)"))
+                }
+            }
+        }
+        return found
+    }
+}
+
 struct FacetCount: Identifiable, Hashable {
     var id: String { name }
     let name: String
@@ -49,7 +204,20 @@ final class PackModel: ObservableObject {
     @Published var saveBufferPercent: Int
     @Published var includeQemm: Bool
     @Published var generateReadmeAns: Bool
+    @Published var readmePreviewStyle: ReadmePreviewStyle
+    @Published var aiAnsiProvider: AiAnsiProvider
+    @Published var aiAnsiApiKey: String
+    @Published var aiAnsiModel: String
+    @Published var aiAnsiEndpoint: String
+    @Published var aiGeminiFreeTierOnly: Bool
+    @Published var aiAnsiLayout: AiAnsiLayout
+    @Published var aiAnsiTitleStyle: AiAnsiTitleStyle
+    @Published var aiAvailableModels: [AiModelOption] = []
+    @Published var aiModelsLoading = false
+    @Published var aiModelsStatus: String?
+    @Published var aiModelsStatusIsError = false
     @Published var hasCompletedWizard: Bool
+    private var aiVerifiedFreeModelsByKey: [String: Set<String>] = [:]
     @Published var showWizard = false
     @Published var packName: String = ""
     @Published var query = ""
@@ -72,6 +240,32 @@ final class PackModel: ObservableObject {
     @Published var logExpanded = false
     @Published var showSetupDetails = false
     @Published var transientError: String?
+
+    // Live MyMenu README.ANS / README2.ANS / Box Art Preview
+    @Published var previewedGame: Game?
+    @Published var previewedGameTitle: String?
+    @Published var previewArtImage: NSImage?
+    @Published var previewMetadataImage: NSImage?
+    @Published var previewBoxArtImage: NSImage?
+    @Published var previewBoxArtPath: String?
+    @Published var previewLoading = false
+    @Published var previewAiEnhancing = false
+    @Published var previewError: String?
+    @Published var previewFromXML = false
+    @Published var previewIsAiEnhanced = false
+    @Published var showAnsiPreviewSheet = false
+
+    private struct CachedAnsiPreview {
+        let title: String
+        let fromXML: Bool
+        let isAiEnhanced: Bool
+        let artImage: NSImage?
+        let metadataImage: NSImage?
+        let boxArtImage: NSImage?
+        let boxArtPath: String?
+    }
+    private var ansiPreviewCache: [String: CachedAnsiPreview] = [:]
+    private var previewRequestID: Int = 0
 
     private var process: Process?
     private var cancelledByUser = false
@@ -125,6 +319,27 @@ final class PackModel: ObservableObject {
         saveBufferPercent = (storedBuffer != nil && storedBuffer! >= 5 && storedBuffer! <= 50) ? storedBuffer! : 10
         includeQemm = (defaults.object(forKey: "includeQemm") as? Bool) ?? true
         generateReadmeAns = (defaults.object(forKey: "generateReadmeAns") as? Bool) ?? true
+        readmePreviewStyle = ReadmePreviewStyle(rawValue: defaults.string(forKey: "readmePreviewStyle") ?? "") ?? .art
+        let agyInstalled = FileManager.default.isExecutableFile(atPath: "\(home)/.local/bin/agy")
+            || FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/agy")
+        let defaultProvider: AiAnsiProvider = agyInstalled ? .antigravityCLI : .off
+        let resolvedAiProvider = AiAnsiProvider(rawValue: defaults.string(forKey: "aiAnsiProvider") ?? "") ?? defaultProvider
+        aiAnsiProvider = resolvedAiProvider
+        aiAnsiApiKey = defaults.string(forKey: "aiAnsiApiKey") ?? ""
+        let storedFreeOnly = defaults.bool(forKey: "aiGeminiFreeTierOnly")
+        aiGeminiFreeTierOnly = storedFreeOnly
+        aiAnsiLayout = AiAnsiLayout(rawValue: defaults.string(forKey: "aiAnsiLayout") ?? "") ?? .full80
+        aiAnsiTitleStyle = AiAnsiTitleStyle(rawValue: defaults.string(forKey: "aiAnsiTitleStyle") ?? "") ?? .thedraw
+        let rawStoredAiModel = (defaults.string(forKey: "aiAnsiModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedAiModel = rawStoredAiModel.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        if storedAiModel.isEmpty {
+            aiAnsiModel = (resolvedAiProvider == .gemini && storedFreeOnly)
+                ? "gemini-4-hydrogen"
+                : resolvedAiProvider.defaultModel
+        } else {
+            aiAnsiModel = storedAiModel
+        }
+        aiAnsiEndpoint = defaults.string(forKey: "aiAnsiEndpoint") ?? "http://127.0.0.1:1337/v1"
         hasCompletedWizard = defaults.bool(forKey: "hasCompletedWizard")
         // Never persist packName across launches so old pack names don't silently overwrite new packs.
         packName = ""
@@ -143,7 +358,476 @@ final class PackModel: ObservableObject {
         defaults.set(saveBufferPercent, forKey: "saveBufferPercent")
         defaults.set(includeQemm, forKey: "includeQemm")
         defaults.set(generateReadmeAns, forKey: "generateReadmeAns")
+        defaults.set(readmePreviewStyle.rawValue, forKey: "readmePreviewStyle")
+        defaults.set(aiAnsiProvider.rawValue, forKey: "aiAnsiProvider")
+        defaults.set(aiAnsiApiKey, forKey: "aiAnsiApiKey")
+        defaults.set(aiAnsiModel, forKey: "aiAnsiModel")
+        defaults.set(aiAnsiEndpoint, forKey: "aiAnsiEndpoint")
+        defaults.set(aiGeminiFreeTierOnly, forKey: "aiGeminiFreeTierOnly")
+        defaults.set(aiAnsiLayout.rawValue, forKey: "aiAnsiLayout")
+        defaults.set(aiAnsiTitleStyle.rawValue, forKey: "aiAnsiTitleStyle")
         defaults.set(hasCompletedWizard, forKey: "hasCompletedWizard")
+    }
+
+    func restoreBestAiDefaults() {
+        aiAnsiProvider = .antigravityCLI
+        aiAnsiModel = "gemini-4-neon-high"
+        aiAnsiLayout = .full80
+        aiAnsiTitleStyle = .thedraw
+        save()
+        refreshAiModels(userTriggered: false)
+    }
+
+    func selectAiProvider(_ provider: AiAnsiProvider) {
+        let changed = (aiAnsiProvider != provider)
+        aiAnsiProvider = provider
+        if changed {
+            aiAvailableModels = []
+            aiModelsStatus = nil
+            aiModelsStatusIsError = false
+            let presets = provider.presetModels.map(\.id)
+            if aiAnsiModel.isEmpty || !presets.contains(aiAnsiModel) {
+                aiAnsiModel = provider.defaultModel
+            }
+        }
+        save()
+        if provider != .off {
+            refreshAiModels(userTriggered: false)
+        }
+    }
+
+    var effectiveAiModelOptions: [AiModelOption] {
+        let base = aiAvailableModels.isEmpty ? aiAnsiProvider.presetModels : aiAvailableModels
+        if aiAnsiProvider == .gemini && aiGeminiFreeTierOnly {
+            let key = aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let verified = aiVerifiedFreeModelsByKey[key], !verified.isEmpty {
+                let filtered = base.filter { verified.contains($0.id) }
+                if !filtered.isEmpty { return filtered }
+            }
+            let knownFree = base.filter(\.knownFreeTier)
+            if !knownFree.isEmpty { return knownFree }
+        }
+        return base
+    }
+
+    func setGeminiFreeTierOnly(_ enabled: Bool) {
+        aiGeminiFreeTierOnly = enabled
+        save()
+        if aiAnsiProvider == .gemini {
+            refreshAiModels(userTriggered: true, forceFreeTierProbe: enabled)
+        }
+    }
+
+    func refreshAiModels(userTriggered: Bool = false, forceFreeTierProbe: Bool = false) {
+        let provider = aiAnsiProvider
+        guard provider != .off else {
+            aiAvailableModels = []
+            aiModelsStatus = nil
+            aiModelsStatusIsError = false
+            return
+        }
+
+        if provider == .antigravityCLI {
+            let candidates = [
+                "\(HostTools.home)/.local/bin/agy",
+                "/opt/homebrew/bin/agy",
+                "/usr/local/bin/agy",
+            ]
+            guard let agyPath = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+                aiAvailableModels = []
+                aiModelsLoading = false
+                aiModelsStatus = "Antigravity CLI (agy) not found. Install in Terminal: curl -fsSL https://antigravity.google/cli/install.sh | bash"
+                aiModelsStatusIsError = true
+                return
+            }
+
+            aiModelsLoading = true
+            aiModelsStatus = "Checking Antigravity CLI subscription & models…"
+            aiModelsStatusIsError = false
+
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: agyPath)
+                proc.arguments = ["models"]
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = "\(HostTools.home)/.local/bin:\(HostTools.pathEnvironment())"
+                proc.environment = env
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                proc.standardOutput = outPipe
+                proc.standardError = errPipe
+                do {
+                    try proc.run()
+                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    proc.waitUntilExit()
+                    let raw = (String(data: outData, encoding: .utf8) ?? "") + "\n" + (String(data: errData, encoding: .utf8) ?? "")
+                    let clean = raw.replacingOccurrences(of: #"\u{1B}\[[0-9;]*[A-Za-z]"#, with: "", options: .regularExpression)
+                    if clean.contains("Please sign in") || clean.contains("Authentication required") {
+                        Task { @MainActor in
+                            guard self.aiAnsiProvider == .antigravityCLI else { return }
+                            self.aiModelsLoading = false
+                            self.aiAvailableModels = []
+                            self.aiModelsStatus = "Sign in to Antigravity CLI once in Terminal by running: agy login"
+                            self.aiModelsStatusIsError = true
+                        }
+                        return
+                    }
+
+                    var parsed: [AiModelOption] = []
+                    var seen = Set<String>()
+                    for rawLine in clean.components(separatedBy: .newlines) {
+                        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !line.isEmpty, !line.contains("Fetching available models"), !line.hasPrefix("Error:") else { continue }
+                        let parts = line.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+                        guard parts.count >= 1 else { continue }
+                        let modelId = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard modelId.contains("-"), seen.insert(modelId).inserted else { continue }
+                        let display = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : modelId
+                        parsed.append(AiModelOption(
+                            id: modelId,
+                            label: "🎨 Nano Banana via \(display) (\(modelId))",
+                            isImageModel: true,
+                            knownFreeTier: true
+                        ))
+                    }
+
+                    Task { @MainActor in
+                        guard self.aiAnsiProvider == .antigravityCLI else { return }
+                        self.aiModelsLoading = false
+                        if parsed.isEmpty {
+                            self.aiAvailableModels = AiAnsiProvider.antigravityCLI.presetModels
+                            self.aiModelsStatus = "Connected · Antigravity CLI ready (Nano Banana via subscription)."
+                            self.aiModelsStatusIsError = false
+                        } else {
+                            let preferred = ["gemini-4-neon-high", "gemini-4-hydrogen-low", "gemini-4-neon-low", "gemini-4-carbon-medium"]
+                            parsed.sort { a, b in
+                                let ia = preferred.firstIndex(of: a.id) ?? 99
+                                let ib = preferred.firstIndex(of: b.id) ?? 99
+                                return ia == ib ? a.id < b.id : ia < ib
+                            }
+                            self.aiAvailableModels = parsed
+                            let validIDs = Set(parsed.map(\.id))
+                            if self.aiAnsiModel.isEmpty || !validIDs.contains(self.aiAnsiModel) {
+                                self.aiAnsiModel = preferred.first(where: { validIDs.contains($0) }) ?? parsed[0].id
+                                self.save()
+                            }
+                            self.aiModelsStatus = "Connected · Antigravity subscription ready (\(parsed.count) models + Nano Banana)."
+                            self.aiModelsStatusIsError = false
+                        }
+                    }
+                } catch {
+                    Task { @MainActor in
+                        guard self.aiAnsiProvider == .antigravityCLI else { return }
+                        self.aiModelsLoading = false
+                        self.aiModelsStatus = "Could not launch agy CLI: \(error.localizedDescription)"
+                        self.aiModelsStatusIsError = true
+                    }
+                }
+            }
+            return
+        }
+
+        if provider == .gemini {
+            let key = aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else {
+                aiAvailableModels = []
+                aiModelsLoading = false
+                aiModelsStatus = "Paste your Gemini API key above, then pick a model (or click Refresh to load your account's full model list)."
+                aiModelsStatusIsError = userTriggered
+                return
+            }
+
+            let freeOnly = aiGeminiFreeTierOnly
+            aiModelsLoading = true
+            aiModelsStatus = freeOnly
+                ? "Checking which Gemini models work free with your key…"
+                : "Loading models from Gemini API…"
+            aiModelsStatusIsError = false
+
+            var comps = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models")
+            comps?.queryItems = [
+                URLQueryItem(name: "key", value: key),
+                URLQueryItem(name: "pageSize", value: "100"),
+            ]
+            guard let url = comps?.url else {
+                aiModelsLoading = false
+                aiModelsStatus = "Invalid Gemini API URL."
+                aiModelsStatusIsError = true
+                return
+            }
+
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 12
+            let cachedFree = forceFreeTierProbe ? nil : aiVerifiedFreeModelsByKey[key]
+            Task {
+                do {
+                    let (data, response) = try await URLSession.shared.data(for: req)
+                    let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+                    if httpStatus != 200 {
+                        let errMsg = (obj["error"] as? [String: Any])?["message"] as? String
+                            ?? "HTTP \(httpStatus) from Gemini API."
+                        await MainActor.run {
+                            guard self.aiAnsiProvider == .gemini else { return }
+                            self.aiModelsLoading = false
+                            self.aiModelsStatus = errMsg
+                            self.aiModelsStatusIsError = true
+                        }
+                        return
+                    }
+
+                    let rawModels = (obj["models"] as? [[String: Any]]) ?? []
+                    let skipTokens = [
+                        "embedding", "aqa", "imagen", "veo", "tts", "live", "robotics",
+                        "computer-use", "audio", "bisociative", "transcribe", "customtools",
+                        "gemini-2.5", "gemini-4-argon", "gemini-omni", "flash-latest",
+                        "flash-lite-latest", "pro-latest", "nano-banana-2",
+                    ]
+                    let knownFreeIDs: Set<String> = [
+                        "gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3-flash-preview",
+                        "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview",
+                        "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
+                    ]
+                    var parsed: [AiModelOption] = []
+                    var seen = Set<String>()
+                    for item in rawModels {
+                        let methods = (item["supportedGenerationMethods"] as? [String]) ?? []
+                        guard methods.contains("generateContent") else { continue }
+                        let fullName = (item["name"] as? String) ?? ""
+                        let modelId = fullName.hasPrefix("models/") ? String(fullName.dropFirst("models/".count)) : fullName
+                        let lower = modelId.lowercased()
+                        guard !modelId.isEmpty, lower.contains("gemini") else { continue }
+                        if skipTokens.contains(where: { lower.contains($0) }) { continue }
+                        guard seen.insert(modelId).inserted else { continue }
+                        let isImg = lower.contains("-image") || lower.contains("nano-banana")
+                        let display = ((item["displayName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let baseName = display.isEmpty || display.lowercased() == lower
+                            ? modelId
+                            : "\(display) (\(modelId))"
+                        let label = isImg ? "🎨 \(baseName) · Box-Art to ANSI" : baseName
+                        parsed.append(AiModelOption(
+                            id: modelId,
+                            label: label,
+                            isImageModel: isImg,
+                            knownFreeTier: knownFreeIDs.contains(lower)
+                        ))
+                    }
+
+                    parsed.sort { lhs, rhs in
+                        Self.geminiModelSortRank(lhs.id) < Self.geminiModelSortRank(rhs.id)
+                    }
+
+                    // If "Only show models free with my key" is enabled, live-probe each model with a 1-token check
+                    // so only models that actually succeed on this key (no HTTP 429 limit:0 / 404) are shown!
+                    var verifiedFreeSet: Set<String>? = cachedFree
+                    if freeOnly && verifiedFreeSet == nil && !parsed.isEmpty {
+                        let probeCandidates = Array(parsed.prefix(16))
+                        let verified = await Self.probeGeminiFreeTierModels(apiKey: key, models: probeCandidates)
+                        verifiedFreeSet = verified
+                    }
+
+                    await MainActor.run {
+                        guard self.aiAnsiProvider == .gemini else { return }
+                        self.aiModelsLoading = false
+                        if let vset = verifiedFreeSet {
+                            self.aiVerifiedFreeModelsByKey[key] = vset
+                        }
+                        if parsed.isEmpty {
+                            self.aiAvailableModels = []
+                            self.aiModelsStatus = "Connected, but no generateContent Gemini models were returned."
+                            self.aiModelsStatusIsError = true
+                        } else {
+                            self.aiAvailableModels = parsed
+                            let visible = self.effectiveAiModelOptions
+                            let validIDs = Set(visible.map(\.id))
+                            if self.aiAnsiModel.isEmpty || !validIDs.contains(self.aiAnsiModel) {
+                                let preferredOrder = self.aiGeminiFreeTierOnly
+                                    ? ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite"]
+                                    : ["gemini-3-pro-image", "gemini-nano-banana-3", "gemini-3.1-flash-image", "gemini-4-hydrogen", "gemini-3.5-flash"]
+                                self.aiAnsiModel = preferredOrder.first(where: { validIDs.contains($0) }) ?? (visible.first?.id ?? parsed[0].id)
+                                self.save()
+                            }
+                            if self.aiGeminiFreeTierOnly {
+                                self.aiModelsStatus = "Connected · \(visible.count) free-tier \(visible.count == 1 ? "model" : "models") verified on your key."
+                            } else {
+                                let imgCount = parsed.filter(\.isImageModel).count
+                                self.aiModelsStatus = "Connected · \(parsed.count) Gemini models (\(imgCount) 🎨 Box-Art Image-to-ANSI)."
+                            }
+                            self.aiModelsStatusIsError = false
+                        }
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard self.aiAnsiProvider == .gemini else { return }
+                        self.aiModelsLoading = false
+                        self.aiModelsStatus = "Could not reach Gemini API: \(error.localizedDescription)"
+                        self.aiModelsStatusIsError = true
+                    }
+                }
+            }
+            return
+        }
+
+        // Local OpenAI-compatible server (Osaurus / Ollama / LM Studio)
+        let base = aiAnsiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let modelsURLString: String
+        if base.hasSuffix("/chat/completions") {
+            modelsURLString = String(base.dropLast("/chat/completions".count)) + "/models"
+        } else if base.hasSuffix("/models") {
+            modelsURLString = base
+        } else {
+            modelsURLString = "\(base)/models"
+        }
+
+        let localDiskModels = AiAnsiProvider.discoveredLocalMLXModels()
+        guard let url = URL(string: modelsURLString) else {
+            aiAvailableModels = localDiskModels
+            aiModelsStatus = "Invalid endpoint URL."
+            aiModelsStatusIsError = true
+            return
+        }
+
+        aiModelsLoading = true
+        aiModelsStatus = "Checking local server models…"
+        aiModelsStatusIsError = false
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5
+        let key = aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty {
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+
+        Task {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: req)
+                let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+                guard httpStatus == 200, let arr = obj["data"] as? [[String: Any]] else {
+                    await MainActor.run {
+                        guard self.aiAnsiProvider == .localOpenAI else { return }
+                        self.aiModelsLoading = false
+                        self.aiAvailableModels = localDiskModels
+                        self.aiModelsStatus = localDiskModels.isEmpty
+                            ? "Server returned HTTP \(httpStatus) at \(modelsURLString)."
+                            : "Server not answering — showing \(localDiskModels.count) installed local models."
+                        self.aiModelsStatusIsError = userTriggered
+                    }
+                    return
+                }
+
+                var serverModels: [AiModelOption] = []
+                var seen = Set<String>()
+                for item in arr {
+                    if let id = item["id"] as? String, !id.isEmpty, seen.insert(id).inserted {
+                        serverModels.append(AiModelOption(id: id, label: id))
+                    }
+                }
+                for disk in localDiskModels where seen.insert(disk.id).inserted {
+                    serverModels.append(disk)
+                }
+
+                await MainActor.run {
+                    guard self.aiAnsiProvider == .localOpenAI else { return }
+                    self.aiModelsLoading = false
+                    self.aiAvailableModels = serverModels
+                    if !serverModels.isEmpty && (self.aiAnsiModel.isEmpty || !seen.contains(self.aiAnsiModel)) {
+                        self.aiAnsiModel = serverModels[0].id
+                        self.save()
+                    }
+                    self.aiModelsStatus = serverModels.isEmpty
+                        ? "Connected, but server reported no models."
+                        : "Connected · \(serverModels.count) local \(serverModels.count == 1 ? "model" : "models") ready."
+                    self.aiModelsStatusIsError = false
+                }
+            } catch {
+                await MainActor.run {
+                    guard self.aiAnsiProvider == .localOpenAI else { return }
+                    self.aiModelsLoading = false
+                    self.aiAvailableModels = localDiskModels
+                    self.aiModelsStatus = localDiskModels.isEmpty
+                        ? "Local server not answering at \(base)."
+                        : "Server offline — showing \(localDiskModels.count) installed local models (start Osaurus/Ollama to use)."
+                    self.aiModelsStatusIsError = userTriggered
+                }
+            }
+        }
+    }
+
+    nonisolated private static func probeGeminiFreeTierModels(apiKey: String, models: [AiModelOption]) async -> Set<String> {
+        await withTaskGroup(of: String?.self) { group in
+            for opt in models {
+                group.addTask {
+                    var comps = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models/\(opt.id):generateContent")
+                    comps?.queryItems = [URLQueryItem(name: "key", value: apiKey)]
+                    guard let url = comps?.url else { return nil }
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "POST"
+                    req.timeoutInterval = 8
+                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    let genCfg: [String: Any]
+                    if opt.isImageModel {
+                        genCfg = ["responseModalities": ["IMAGE"]]
+                    } else if opt.id.contains("3.8") || opt.id.contains("3.7") || opt.id.contains("3.6") {
+                        genCfg = ["maxOutputTokens": 1, "thinkingConfig": ["thinkingBudget": 0]]
+                    } else {
+                        genCfg = ["maxOutputTokens": 1]
+                    }
+                    let body: [String: Any] = [
+                        "contents": [["role": "user", "parts": [["text": "."]]]],
+                        "generationConfig": genCfg,
+                    ]
+                    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+                    do {
+                        let (_, response) = try await URLSession.shared.data(for: req)
+                        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                        // 200 OK or 503 transient high demand means the key HAS quota for this model;
+                        // 429 (free_tier limit:0) and 404 (retired) are excluded!
+                        if code == 200 || code == 503 {
+                            return opt.id
+                        }
+                        return nil
+                    } catch {
+                        // On socket timeout (e.g. slow thinking model), keep only if known free-tier
+                        return opt.knownFreeTier ? opt.id : nil
+                    }
+                }
+            }
+            var allowed = Set<String>()
+            for await hit in group {
+                if let id = hit { allowed.insert(id) }
+            }
+            return allowed
+        }
+    }
+
+    private static func geminiModelSortRank(_ id: String) -> (Int, String) {
+        let low = id.lowercased()
+        let exactOrder = [
+            "gemini-3-pro-image",
+            "gemini-nano-banana-3",
+            "gemini-3.1-flash-image",
+            "gemini-3-pro-image-preview",
+            "gemini-3.1-flash-image-preview",
+            "gemini-3.1-flash-lite-image",
+            "gemini-4-hydrogen",
+            "gemini-3.5-flash",
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-3.1-pro-preview",
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+        ]
+        if let idx = exactOrder.firstIndex(of: low) {
+            return (idx, low)
+        }
+        return (50, low)
     }
 
     func selectTargetCore(_ core: TargetCore) {
@@ -326,7 +1010,197 @@ final class PackModel: ObservableObject {
             selection.remove(game.title)
         } else {
             selection.insert(game.title)
+            if generateReadmeAns {
+                loadAnsiPreview(for: game, openSheet: false)
+            }
         }
+    }
+
+    func loadAnsiPreview(for game: Game, openSheet: Bool = false, aiEnhance: Bool = false, clearAiCache: Bool = false) {
+        previewedGame = game
+        if openSheet {
+            showAnsiPreviewSheet = true
+        }
+        let cacheKey = "\(game.title)|\(collection)"
+        if !aiEnhance && !clearAiCache, let cached = ansiPreviewCache[cacheKey] {
+            previewedGameTitle = cached.title
+            previewFromXML = cached.fromXML
+            previewIsAiEnhanced = cached.isAiEnhanced
+            previewArtImage = cached.artImage
+            previewMetadataImage = cached.metadataImage
+            previewBoxArtImage = cached.boxArtImage
+            previewBoxArtPath = cached.boxArtPath
+            previewLoading = false
+            previewAiEnhancing = false
+            previewError = nil
+            return
+        }
+
+        if aiEnhance {
+            if aiAnsiProvider == .off {
+                previewError = "Enable Gemini API or Local LLM under Settings (⌘,) → AI ANSI Artist first."
+                return
+            }
+            if aiAnsiProvider == .gemini && aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                previewError = "Add your Gemini API key in Settings (⌘,) → AI ANSI Artist."
+                return
+            }
+        }
+
+        guard let python = HostTools.findPython() else {
+            previewedGameTitle = game.title
+            previewError = "Python runtime not found to generate ANSI preview."
+            previewLoading = false
+            return
+        }
+
+        let scriptPath = URL(fileURLWithPath: converter)
+            .appendingPathComponent("mistereadmeans.py")
+            .path
+        guard FileManager.default.fileExists(atPath: scriptPath) else {
+            previewedGameTitle = game.title
+            previewError = "mistereadmeans.py not found in \(converter)."
+            previewLoading = false
+            return
+        }
+
+        previewRequestID += 1
+        let reqID = previewRequestID
+        previewedGameTitle = game.title
+        previewLoading = !aiEnhance
+        previewAiEnhancing = aiEnhance
+        previewError = nil
+
+        let colRoot = HostTools.normalizeCollectionRoot(collection)
+        let convDir = converter
+        let titleArg = game.title
+        let dosnameArg = game.dosname
+        let yearArg = game.year ?? ""
+        let genresArg = game.genres.joined(separator: "; ")
+        let providerArg = aiAnsiProvider.rawValue
+        let apiKeyArg = aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedModel = aiAnsiModel
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+            .first.map(String.init) ?? ""
+        let modelArg = cleanedModel.isEmpty ? aiAnsiProvider.defaultModel : cleanedModel
+        let endpointArg = aiAnsiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let layoutArg = aiAnsiLayout.rawValue
+        let titleStyleArg = aiAnsiTitleStyle.rawValue
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: python)
+            var args = [
+                scriptPath,
+                "--title", titleArg,
+                "--dosname", dosnameArg,
+                "--collection", colRoot,
+                "--year", yearArg,
+                "--genres", genresArg,
+            ]
+            if clearAiCache {
+                args.append("--clear-ai-cache")
+            }
+            if aiEnhance {
+                args.append(contentsOf: [
+                    "--ai-enhance",
+                    "--ai-provider", providerArg,
+                    "--ai-api-key", apiKeyArg,
+                    "--ai-model", modelArg,
+                    "--ai-endpoint", endpointArg,
+                    "--ai-layout", layoutArg,
+                    "--ai-title-style", titleStyleArg,
+                ])
+            }
+            proc.arguments = args
+            proc.currentDirectoryURL = URL(fileURLWithPath: convDir)
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "\(HostTools.home)/.local/bin:\(HostTools.pathEnvironment())"
+            env["PYTHONPATH"] = convDir
+            proc.environment = env
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+
+            do {
+                try proc.run()
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+
+                guard proc.terminationStatus == 0,
+                      let obj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any],
+                      let artB64 = obj["art_b64"] as? String,
+                      let metaB64 = obj["metadata_b64"] as? String,
+                      let artData = Data(base64Encoded: artB64),
+                      let metaData = Data(base64Encoded: metaB64)
+                else {
+                    let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Preview generator failed."
+                    let lastLine = errStr.split(separator: "\n").last.map(String.init) ?? errStr
+                    Task { @MainActor in
+                        guard self.previewRequestID == reqID else { return }
+                        self.previewLoading = false
+                        self.previewAiEnhancing = false
+                        self.previewError = lastLine.isEmpty ? "Could not render ANSI preview." : lastLine
+                    }
+                    return
+                }
+
+                let resolvedTitle = (obj["title"] as? String) ?? titleArg
+                let fromXML = (obj["from_xml"] as? Bool) ?? false
+                let isAi = (obj["is_ai_enhanced"] as? Bool) ?? false
+                let rawBoxPath = ((obj["box_art_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let boxPath: String? = rawBoxPath.isEmpty ? nil : rawBoxPath
+                let boxImg: NSImage? = boxPath.flatMap { NSImage(contentsOfFile: $0) }
+                let artImg = AnsiRenderer.render(ansiData: artData, columns: 80, rows: 25)
+                let metaImg = AnsiRenderer.render(ansiData: metaData, columns: 80, rows: 25)
+
+                Task { @MainActor in
+                    let cached = CachedAnsiPreview(
+                        title: resolvedTitle,
+                        fromXML: fromXML,
+                        isAiEnhanced: isAi,
+                        artImage: artImg,
+                        metadataImage: metaImg,
+                        boxArtImage: boxImg,
+                        boxArtPath: boxPath
+                    )
+                    self.ansiPreviewCache[cacheKey] = cached
+                    guard self.previewRequestID == reqID else { return }
+                    self.previewedGameTitle = resolvedTitle
+                    self.previewFromXML = fromXML
+                    self.previewIsAiEnhanced = isAi
+                    self.previewArtImage = artImg
+                    self.previewMetadataImage = metaImg
+                    self.previewBoxArtImage = boxImg
+                    self.previewBoxArtPath = boxPath
+                    self.previewLoading = false
+                    self.previewAiEnhancing = false
+                    self.previewError = nil
+                }
+            } catch {
+                let msg = error.localizedDescription
+                Task { @MainActor in
+                    guard self.previewRequestID == reqID else { return }
+                    self.previewLoading = false
+                    self.previewAiEnhancing = false
+                    self.previewError = msg
+                }
+            }
+        }
+    }
+
+    func enhanceCurrentPreviewWithAI() {
+        guard let g = previewedGame ?? selectedGames.first else { return }
+        loadAnsiPreview(for: g, openSheet: false, aiEnhance: true, clearAiCache: false)
+    }
+
+    func resetCurrentPreviewFromAI() {
+        guard let g = previewedGame else { return }
+        loadAnsiPreview(for: g, openSheet: false, aiEnhance: false, clearAiCache: true)
     }
 
     func removeFromSelection(_ title: String) {
@@ -618,6 +1492,7 @@ final class PackModel: ObservableObject {
             dosMode: dosBase.rawValue,
             includeQemm: effectiveQemm,
             generateReadmeAns: generateReadmeAns,
+            readmePreviewStyle: readmePreviewStyle.rawValue,
             saveBufferPercent: saveBufferPercent,
             collection: HostTools.normalizeCollectionRoot(collection),
             output: output,
@@ -638,7 +1513,7 @@ final class PackModel: ObservableObject {
         append(launcher == "none"
             ? "Mode: Direct boot into game (sound menu preserved)\n"
             : "Mode: MyMenu multi-game launcher\n")
-        append("\(dosBase.shortLabel) · \(audioMode.shortLabel) · ~\(saveBufferPercent)% free space · external CD/floppy media\n\n")
+        append("\(dosBase.shortLabel) · \(audioMode.shortLabel) · ~\(saveBufferPercent)% free space · \(generateReadmeAns ? readmePreviewStyle.shortLabel : "No README") · external CD/floppy media\n\n")
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: python)
@@ -811,6 +1686,7 @@ final class PackModel: ObservableObject {
         dosMode: String,
         includeQemm: Bool,
         generateReadmeAns: Bool,
+        readmePreviewStyle: String,
         saveBufferPercent: Int,
         collection: String,
         output: String,
@@ -836,6 +1712,7 @@ final class PackModel: ObservableObject {
             "  dos: \(dosMode)",
             "  include_qemm: \(includeQemm ? "true" : "false")",
             "  generate_readme_ans: \(generateReadmeAns ? "true" : "false")",
+            "  readme_preview_style: \(readmePreviewStyle)",
             "  save_buffer_percent: \(saveBufferPercent)",
             "",
         ])
