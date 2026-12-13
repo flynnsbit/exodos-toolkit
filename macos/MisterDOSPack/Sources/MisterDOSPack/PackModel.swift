@@ -22,6 +22,33 @@ enum CDFilterMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum StarterPackPreset: String, CaseIterable, Identifiable {
+    case dosClassics10 = "DOS Classics (10)"
+    case lucasArts = "LucasArts Adventures"
+    case idShooters = "id Software Shooters"
+    case top25Community = "Top 25 Community"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .dosClassics10: return "sparkles"
+        case .lucasArts: return "map"
+        case .idShooters: return "scope"
+        case .top25Community: return "star.fill"
+        }
+    }
+
+    var packName: String {
+        switch self {
+        case .dosClassics10: return "DOS_Classics_Sampler"
+        case .lucasArts: return "LucasArts_Adventures"
+        case .idShooters: return "id_Software_Shooters"
+        case .top25Community: return "Top_25_Community"
+        }
+    }
+}
+
 enum CuratedListFilter: String, CaseIterable, Identifiable {
     case all = "all"
     case exodosFavorites = "favs"
@@ -306,6 +333,11 @@ final class PackModel: ObservableObject {
     @Published var logExpanded = false
     @Published var showSetupDetails = false
     @Published var transientError: String?
+    @Published var detectedExoDOSPaths: [String] = []
+    @Published var detectedWin95BootPaths: [String] = []
+    @Published var detectedMisterDestinations: [String] = []
+    @Published var misterCopyStatus: String?
+    @Published var isCopyingToMister = false
 
     // Live MyMenu README.ANS / README2.ANS / Box Art Preview
     @Published var previewedGame: Game?
@@ -980,6 +1012,138 @@ final class PackModel: ObservableObject {
     func refreshEnvironment() {
         pythonPath = HostTools.findPython() ?? ""
         missingTools = HostTools.requiredTools(for: dosBase).filter { HostTools.locate($0) == nil }
+        refreshAutoDetections()
+    }
+
+    func refreshAutoDetections() {
+        let fm = FileManager.default
+        let home = HostTools.home
+
+        // 1. Auto-detect mounted eXoDOS collections
+        var exoCandidates: [String] = []
+        let fixedExo = ["\(home)/eXoDOS", "\(home)/Games/eXoDOS"]
+        for p in fixedExo {
+            if fm.fileExists(atPath: "\(p)/eXo/eXoDOS") || fm.fileExists(atPath: "\(p)/Data/Platforms/MS-DOS.xml") {
+                exoCandidates.append(p)
+            }
+        }
+        if let vols = try? fm.contentsOfDirectory(atPath: "/Volumes") {
+            for vol in vols.sorted() where !vol.hasPrefix(".") {
+                let base = "/Volumes/\(vol)"
+                for sub in ["\(base)/eXoDOS", base] {
+                    if fm.fileExists(atPath: "\(sub)/eXo/eXoDOS") || fm.fileExists(atPath: "\(sub)/Data/Platforms/MS-DOS.xml") {
+                        if !exoCandidates.contains(sub) { exoCandidates.append(sub) }
+                    }
+                }
+            }
+        }
+        detectedExoDOSPaths = exoCandidates
+
+        // 2. Auto-detect Win95 OSR2 boot floppy images/folders in ~/Downloads & /Volumes
+        var bootCandidates: [String] = []
+        let scanDirs = ["\(home)/Downloads", "\(home)/Documents", "\(home)/Desktop"]
+        for dir in scanDirs {
+            guard let items = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for item in items.sorted() {
+                let low = item.lowercased()
+                if low.contains("95") || low.contains("osr2") || low == "boot.img" || low == "dos71.img" {
+                    let full = "\(dir)/\(item)"
+                    if HostTools.msdos71BootImage(dosassets: full) != nil || low.hasSuffix(".img") || low.hasSuffix(".ima") {
+                        if !bootCandidates.contains(full) { bootCandidates.append(full) }
+                    }
+                }
+            }
+        }
+        detectedWin95BootPaths = Array(bootCandidates.prefix(4))
+
+        // 3. Auto-detect mounted MiSTer SD card or SMB share (/Volumes/MiSTer/games/AO486 etc.)
+        var misterDests: [String] = []
+        if let vols = try? fm.contentsOfDirectory(atPath: "/Volumes") {
+            for vol in vols.sorted() where !vol.hasPrefix(".") {
+                let base = "/Volumes/\(vol)"
+                for rel in ["games/AO486", "media/fat/games/AO486", "AO486"] {
+                    let full = "\(base)/\(rel)"
+                    var isDir: ObjCBool = false
+                    if fm.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue {
+                        misterDests.append(full)
+                    }
+                }
+            }
+        }
+        detectedMisterDestinations = misterDests
+    }
+
+    func applyStarterPack(_ preset: StarterPackPreset) {
+        let picks: [Game]
+        switch preset {
+        case .dosClassics10:
+            let targets: Set<String> = ["doom", "mi1", "quake", "duke3d", "descent", "simcity2", "wc2", "dott", "prince", "wolf3d"]
+            let exact = games.filter { targets.contains($0.dosname.lowercased()) }
+            picks = exact.count >= 5 ? exact : Array(games.sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }.prefix(10))
+        case .lucasArts:
+            let targets: Set<String> = ["mi1", "mi2", "dott", "fate", "samnmax", "fullthro", "dig", "loom", "indy3", "zak", "maniac"]
+            picks = games.filter { targets.contains($0.dosname.lowercased()) }
+        case .idShooters:
+            let targets: Set<String> = ["doom", "doom2", "quake", "wolf3d", "spear", "heretic", "hexen", "keen1", "keen4"]
+            picks = games.filter { targets.contains($0.dosname.lowercased()) }
+        case .top25Community:
+            picks = Array(games.filter { ($0.communityRank ?? Int.max) <= 25 }.sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) })
+        }
+        guard !picks.isEmpty else { return }
+        selection = Set(picks.map(\.title))
+        packName = preset.packName
+        if generateReadmeAns, let first = picks.first {
+            loadAnsiPreview(for: first, openSheet: false)
+        }
+    }
+
+    func copyPackToMister(packDir: String, destinationFolder: String) {
+        let fm = FileManager.default
+        let srcURL = URL(fileURLWithPath: packDir)
+        let dstRoot = URL(fileURLWithPath: destinationFolder)
+        isCopyingToMister = true
+        misterCopyStatus = "Copying pack files to \(HostTools.displayPath(destinationFolder))…"
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try fm.createDirectory(at: dstRoot, withIntermediateDirectories: true)
+                let items = try fm.contentsOfDirectory(at: srcURL, includingPropertiesForKeys: nil)
+                var copiedCount = 0
+                for item in items {
+                    let name = item.lastPathComponent
+                    if name.hasPrefix(".") { continue }
+                    let ext = item.pathExtension.lowercased()
+                    var isDir: ObjCBool = false
+                    fm.fileExists(atPath: item.path, isDirectory: &isDir)
+                    let shouldCopy = ext == "vhd" || ext == "img" || (isDir.boolValue && ["cd", "floppy", "bootdisk"].contains(name.lowercased()))
+                    guard shouldCopy else { continue }
+                    let target = dstRoot.appendingPathComponent(name)
+                    if isDir.boolValue {
+                        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+                        let subItems = try fm.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)
+                        for sub in subItems where !sub.lastPathComponent.hasPrefix(".") {
+                            let subTarget = target.appendingPathComponent(sub.lastPathComponent)
+                            if fm.fileExists(atPath: subTarget.path) { try fm.removeItem(at: subTarget) }
+                            try fm.copyItem(at: sub, to: subTarget)
+                            copiedCount += 1
+                        }
+                    } else {
+                        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+                        try fm.copyItem(at: item, to: target)
+                        copiedCount += 1
+                    }
+                }
+                Task { @MainActor in
+                    self.isCopyingToMister = false
+                    self.misterCopyStatus = "Copied \(copiedCount) pack \(copiedCount == 1 ? "file" : "files") to \(HostTools.displayPath(destinationFolder))!"
+                }
+            } catch {
+                Task { @MainActor in
+                    self.isCopyingToMister = false
+                    self.misterCopyStatus = "Copy failed: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     var hasActiveFilters: Bool {

@@ -1,53 +1,35 @@
-# ExoDOS Toolkit
+# MiSTer DOS Pack & eXoDOS Toolkit
 
-Orchestration workspace for converting [eXoDOS v6](https://www.retro-exo.com) game packs into runnable VHD builds for **MiSTer ao486** today, and **Native PC + PicoGUS + PicoIDE** later.
+Turn your [eXoDOS v6](https://www.retro-exo.com) collection (7,600+ MS-DOS games) into plug-and-play bootable **MiSTer FPGA AO486**, **PCXT**, and **Retro PC (PicoGUS / PicoMEM / PicoIDE)** VHD packs — complete with authentic 1990s **MyMenu** launchers, sound-card menus, sidecar CD/floppy mounting, and live **1990s TheDraw (`.TDF`) + AI ANSI Art** previews.
 
-This repo holds the toolkit-level plan, instructions, and status. The actual tools live in sibling repos and are cloned alongside this one under `C:\Projects\ExoDosToolkit\`:
+## Quickstart (macOS Native App)
 
+1. **Install**: Download the self-contained macOS `.dmg` from [Releases](https://github.com/flynnsbit/exodos-toolkit/releases) and drag **MiSTer DOS Pack.app** to **Applications** *(zero Homebrew or admin password required — Python 3.12, `mtools`, `cabextract`, `qemu`, `Pillow`, and FreeDOS are built in)*.
+   - *First-time launch on an unsigned build:* Right-click the app → **Open** (or run `xattr -cr "/Applications/MiSTer DOS Pack.app"` once).
+2. **Guided Setup Wizard**: Opens automatically on first launch:
+   - Auto-detects mounted **eXoDOS** external drives and **Win95 OSR2** boot disks.
+   - Start immediately with **FreeDOS (Built-in)**, or select **MS-DOS 7.1 (Win95 OSR2)** for >2 GB FAT32 packs, or **MS-DOS 6.22** for classic FAT16 builds.
+3. **Pick Games & Preview**:
+   - Filter 7,633 games by **★ Top** (*eXoDOS Favorites*, *Community Top 300/500*, *Top 300 Packlist*, *MT-32*, *Sound Canvas*, *GUS*, *3dfx*, *Quality Freeware*), **Genres**, **Years**, and **CD-ROM** — or click a **1-click Starter Pack**.
+   - Inspect live **README.ANS**, **README2.ANS**, and original **Box Art** inline, or click **AI Artist** for box-art-guided 1990s VGA ANSI posters.
+4. **Build & Copy to MiSTer**:
+   - Click **Build Pack** — 1 game boots straight into that game (keeping its sound menu); 2+ games boot into **MyMenu**.
+   - Click **Copy to MiSTer…** (or drop the `.vhd` + sidecar `cd/` & `floppy/` folders into `/media/fat/games/AO486/`).
+
+## Repository Layout
+
+| Component | Purpose |
+| :--- | :--- |
+| **[macos/MisterDOSPack](./macos/MisterDOSPack)** | Native SwiftUI macOS app + self-contained DMG packager (`scripts/package-dmg.sh`). |
+| **[ExoDOSConverter](https://github.com/flynnsbit/ExoDOSConverter)** | Core conversion engine (`packcli`), MiSTer BAT/CD/floppy/audio rewriter, `ansi_studio.py` (66 TheDraw `.TDF` fonts + box-art logo matching + AI ANSI mastering), and catalog metadata generator. |
+| **[dosforge](https://github.com/flynnsbit/dosforge)** | Cross-platform VHD builder supporting MS-DOS 7.1 (FAT32), FreeDOS, and MS-DOS 6.22 (FAT16). |
+| **[baseline/packlists](./baseline/packlists)** | Curated `Top300Games-v6.lst` packlist and automated validation baselines. |
+
+## Building the macOS App from Source
+
+```bash
+cd macos/MisterDOSPack
+./scripts/package-dmg.sh
 ```
-ExoDosToolkit/
-├── exodos-toolkit/          # THIS repo (plan + docs + orchestration)
-├── ExoDOSConverter/         # github.com/flynnsbit/ExoDOSConverter
-├── dosforge/                # github.com/flynnsbit/dosforge
-├── DOS_Shareware_MyMenu/    # github.com/flynnsbit/DOS_Shareware_MyMenu (reference)
-└── Top300_updates/          # github.com/flynnsbit/Top300_updates (reference)
-```
 
-## What each piece does
-
-| Repo | Role in toolkit |
-|---|---|
-| **ExoDOSConverter** | The converter app itself. Takes selected eXoDOS games, transforms their DOSBox bats into MiSTer-runnable bats, stages a C:\ tree, and triggers the VHD build. **This is the project we are actively modifying.** |
-| **dosforge** | Cross-platform (Linux + Windows) CLI for creating bootable VHD/IMG images with FreeDOS / MS-DOS 6.22 / MS-DOS 7.1 / PC-DOS 7.1 (FAT32) / etc. ExoDOSConverter shells out to this — no Python package coupling. |
-| **DOS_Shareware_MyMenu** | DOS front-end (MyMenu) that auto-launches on the VHD and lets the user pick a game. The user supplies a release tarball/folder at build time; the converter consumes it as the MYMENU/ payload. |
-| **Top300_updates** | 300 hand-fixed game bats from a previous manual MiSTer Top-300 pack. **Reference only.** We mine these for patterns and encode the patterns as generic rules in ExoDOSConverter — we do NOT ship per-game data. |
-| **macos/MisterDOSPack** | Native macOS (SwiftUI) pack builder app wrapping `ExoDOSConverter` and `dosforge`. Provides searchable game selection with Genre, Release Year, and CD-ROM filters, guided one-time setup, MS-DOS 7.1 VHD builds, and Finder handoff for MiSTer ao486. Build with `macos/MisterDOSPack/scripts/build-app.sh`. |
-
-## Current plan
-
-See [`plan.md`](./plan.md) for the full approved plan.
-
-**Scope of this plan:** MiSTer ao486 export only. Native PC + PicoIDE is a follow-up plan after MiSTer is solid.
-
-**Phases (each ends in a checkpoint where the user reviews):**
-
-1. **Phase A — Analysis.** Inventory the existing MiSTer flow + reverse-engineer Top300_updates patterns into `AUTOMATION_RULES.md`.
-2. **Phase B — Portability.** Remove Linux-only assumptions; no regression on Linux.
-3. **Phase C — Replace `ao486vhd.py` with a cross-platform `dosforge` driver.** Identical builds on Windows + Linux.
-4. **Phase D — Generic bat-rewrite rules.** Implement `misterbatrules.py`; migrate all per-game hardcoded dicts to a single `data/mister/overrides.csv`.
-5. **Phase E — Validation.** Build two real packs (small FAT16 + CD/floppy FAT32), validate on real MiSTer hardware.
-
-## Working principles
-
-- **No new development technology / no new packages.** All work uses Python stdlib + the libraries already in ExoDOSConverter's `requirements.txt`. New tooling requires an explicit conversation first.
-- **No per-game Python hardcoding.** Edge cases live in `data/mister/overrides.csv`, never in `.py` lists or dicts.
-- **Cross-platform from day one.** Windows + Linux behave identically.
-- **CDs, floppies, and bootdisks stay external** alongside the VHD (in `cd/`, `floppy/`, `bootdisk/`). They are not embedded inside the VHD — MiSTer's `imgset`/`imgtry` helpers mount them at runtime.
-- **DOS artifacts are always CRLF + cp437/latin-1 + DOS-style backslash paths.**
-- **Checkpoints are non-negotiable.** Each phase ends with a review pause; no shortcuts.
-
-## Status
-
-See [`plan.md`](./plan.md) for the live plan. Todo tracking is maintained in the active CLI session.
-
-The toolkit is currently **at the start of Phase A** (analysis). No code changes have been made to ExoDOSConverter yet beyond the plan itself.
+Produces a self-contained drag-to-Applications `.dmg` under `macos/MisterDOSPack/dist/`.

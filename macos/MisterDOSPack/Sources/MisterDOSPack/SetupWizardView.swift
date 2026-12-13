@@ -57,6 +57,10 @@ struct SetupWizardView: View {
         .frame(width: 720, height: 560)
         .onAppear {
             model.refreshEnvironment()
+            // Skip Prerequisites automatically when the self-contained runtime is already bundled & ready
+            if !model.needsToolSetup && step == .prerequisites {
+                step = .targetCore
+            }
         }
     }
 
@@ -449,6 +453,26 @@ struct SetupWizardView: View {
                     .padding(6)
                 }
             }
+
+            if model.dosBase == .msdos71 && !model.detectedWin95BootPaths.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Detected boot disks on your Mac:")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(model.detectedWin95BootPaths, id: \.self) { found in
+                        Button {
+                            model.applyPickedURL(URL(fileURLWithPath: found), for: .dosassets)
+                        } label: {
+                            Label("Use \(HostTools.displayPath(found))", systemImage: "opticaldisc.fill")
+                                .font(.caption)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
         }
     }
 
@@ -483,6 +507,25 @@ struct SetupWizardView: View {
                          : "Select the top-level eXoDOS folder (the one that contains the eXo/ subfolder).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+
+                    if !model.detectedExoDOSPaths.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Detected:")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ForEach(model.detectedExoDOSPaths, id: \.self) { path in
+                                Button {
+                                    model.applyPickedURL(URL(fileURLWithPath: path), for: .collection)
+                                } label: {
+                                    Label(HostTools.displayPath(path), systemImage: "externaldrive.fill")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .disabled(HostTools.normalizeCollectionRoot(model.collection) == path)
+                            }
+                        }
+                    }
                 }
                 .padding(6)
             }

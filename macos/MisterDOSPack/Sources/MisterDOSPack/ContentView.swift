@@ -527,14 +527,31 @@ struct ContentView: View {
                 }
 
                 if model.selectedGames.isEmpty {
-                    HStack(spacing: 10) {
-                        Image(systemName: "gamecontroller")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                        Text("Pick one or more games from the list on the left. One game boots straight into that game with its sound menu; multiple games boot into MyMenu.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "gamecontroller")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                            Text("Pick one or more games from the list on the left — or jump right in with a 1-click starter pack:")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(StarterPackPreset.allCases) { preset in
+                                    Button {
+                                        model.applyStarterPack(preset)
+                                    } label: {
+                                        Label(preset.rawValue, systemImage: preset.icon)
+                                            .font(.caption.weight(.medium))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
                     }
                     .padding(.vertical, 4)
                 } else {
@@ -1190,17 +1207,55 @@ struct ContentView: View {
             EmptyView()
         case .succeeded(let packDir, let vhdPath):
             let revealTarget = vhdPath ?? packDir
-            InlineBanner(
-                icon: "checkmark.seal.fill",
-                tint: .green,
-                title: "Pack ready for \(model.targetCore.shortLabel)!",
-                message: "\(model.targetCore.installDestinationHint) (\(HostTools.displayPath(packDir)))"
-            ) {
-                Button("Reveal in Finder") {
-                    HostTools.revealInFinder(revealTarget)
+            VStack(alignment: .leading, spacing: 8) {
+                InlineBanner(
+                    icon: "checkmark.seal.fill",
+                    tint: .green,
+                    title: "Pack ready for \(model.targetCore.shortLabel)!",
+                    message: "\(model.targetCore.installDestinationHint) (\(HostTools.displayPath(packDir)))"
+                ) {
+                    HStack(spacing: 8) {
+                        Button {
+                            pickMisterCopyDestination(packDir: packDir)
+                        } label: {
+                            Label(model.isCopyingToMister ? "Copying…" : "Copy to MiSTer…", systemImage: "sdcard.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(model.isCopyingToMister)
+
+                        Button("Reveal in Finder") {
+                            HostTools.revealInFinder(revealTarget)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+
+                if !model.detectedMisterDestinations.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("Detected MiSTer SD / share:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(model.detectedMisterDestinations, id: \.self) { dest in
+                            Button {
+                                model.copyPackToMister(packDir: packDir, destinationFolder: dest)
+                            } label: {
+                                Label("Copy to \(HostTools.displayPath(dest))", systemImage: "arrow.right.doc.on.clipboard")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .disabled(model.isCopyingToMister)
+                        }
+                    }
+                }
+
+                if let status = model.misterCopyStatus {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(status.hasPrefix("Copy failed") ? .orange : .green)
+                }
             }
         case .failed(let summary):
             InlineBanner(
@@ -1345,6 +1400,22 @@ struct ContentView: View {
             }
         }
         return true
+    }
+
+    private func pickMisterCopyDestination(packDir: String) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Copy Pack Here"
+        panel.message = "Select your MiSTer SD card or network share folder (e.g., games/AO486)."
+        if let first = model.detectedMisterDestinations.first {
+            panel.directoryURL = URL(fileURLWithPath: first)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            model.copyPackToMister(packDir: packDir, destinationFolder: url.path)
+        }
     }
 
     private func choosePath(for field: PathField) {
