@@ -118,6 +118,7 @@ struct ContentView: View {
                         game: game,
                         isSelected: model.selection.contains(game.title),
                         isPreviewed: model.previewedGameTitle == game.title || model.previewedGameTitle == game.displayName,
+                        showRankBadge: model.curatedListFilter.isRankedByCommunity,
                         onToggle: { model.toggleSelection(game) },
                         onPreview: { model.loadAnsiPreview(for: game, openSheet: false) }
                     )
@@ -172,95 +173,135 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            // Genre, Year, and CD filter bar
-            HStack(spacing: 6) {
-                Button {
-                    showGenresPopover.toggle()
-                } label: {
-                    filterPillLabel(
-                        title: genreButtonTitle,
-                        icon: "tag",
-                        active: !model.selectedGenres.isEmpty
+            // Top/Favorites, Genre, Year, and CD filter bar
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Menu {
+                        curatedListMenuButton(.all)
+                        Divider()
+                        curatedListMenuButton(.exodosFavorites)
+                        curatedListMenuButton(.communityTop300)
+                        curatedListMenuButton(.communityTop500)
+                        curatedListMenuButton(.misterTop300)
+                        Divider()
+                        curatedListMenuButton(.mt32)
+                        curatedListMenuButton(.sc55)
+                        curatedListMenuButton(.gus)
+                        curatedListMenuButton(.glide3dfx)
+                        curatedListMenuButton(.qualityFreeware)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: model.curatedListFilter != .all ? "star.fill" : "star")
+                                .font(.caption2)
+                            Text(model.curatedListFilter.pillTitle)
+                                .font(.caption.weight(model.curatedListFilter != .all ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(model.curatedListFilter != .all ? Color.accentColor : Color.primary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        model.curatedListFilter != .all ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 6)
                     )
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showGenresPopover, arrowEdge: .bottom) {
-                    GenreFilterPopover(model: model)
-                }
-                .help("Filter by one or more game genres")
-
-                Button {
-                    showYearsPopover.toggle()
-                } label: {
-                    filterPillLabel(
-                        title: yearButtonTitle,
-                        icon: "calendar",
-                        active: !model.selectedYears.isEmpty
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                model.curatedListFilter != .all ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor),
+                                lineWidth: 1
+                            )
                     )
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showYearsPopover, arrowEdge: .bottom) {
-                    YearFilterPopover(model: model)
-                }
-                .help("Filter by release year or decade")
+                    .help("Filter by eXoDOS Favorites, Community Top 300/500, Top 300 Packlist, or official hardware playlists")
 
-                Menu {
                     Button {
-                        model.cdFilter = .all
+                        showGenresPopover.toggle()
                     } label: {
-                        if model.cdFilter == .all {
-                            Label("All Media (\(model.games.count.formatted()))", systemImage: "checkmark")
-                        } else {
-                            Text("All Media (\(model.games.count.formatted()))")
-                        }
-                    }
-                    Button {
-                        model.cdFilter = .cdOnly
-                    } label: {
-                        if model.cdFilter == .cdOnly {
-                            Label("Games with CD (\(model.totalCDGames.formatted()))", systemImage: "checkmark")
-                        } else {
-                            Text("Games with CD (\(model.totalCDGames.formatted()))")
-                        }
-                    }
-                    Button {
-                        model.cdFilter = .noCD
-                    } label: {
-                        let nonCD = max(0, model.games.count - model.totalCDGames)
-                        if model.cdFilter == .noCD {
-                            Label("No CD / Floppy & HDD (\(nonCD.formatted()))", systemImage: "checkmark")
-                        } else {
-                            Text("No CD / Floppy & HDD (\(nonCD.formatted()))")
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "opticaldisc")
-                            .font(.caption2)
-                        Text(cdButtonTitle)
-                            .font(.caption.weight(model.cdFilter != .all ? .semibold : .regular))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(model.cdFilter != .all ? Color.accentColor : Color.primary)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    model.cdFilter != .all ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 6)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(
-                            model.cdFilter != .all ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor),
-                            lineWidth: 1
+                        filterPillLabel(
+                            title: genreButtonTitle,
+                            icon: "tag",
+                            active: !model.selectedGenres.isEmpty
                         )
-                )
-                .help("Filter by games that include CD-ROM images")
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showGenresPopover, arrowEdge: .bottom) {
+                        GenreFilterPopover(model: model)
+                    }
+                    .help("Filter by one or more game genres")
 
-                Spacer(minLength: 0)
+                    Button {
+                        showYearsPopover.toggle()
+                    } label: {
+                        filterPillLabel(
+                            title: yearButtonTitle,
+                            icon: "calendar",
+                            active: !model.selectedYears.isEmpty
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showYearsPopover, arrowEdge: .bottom) {
+                        YearFilterPopover(model: model)
+                    }
+                    .help("Filter by release year or decade")
+
+                    Menu {
+                        Button {
+                            model.cdFilter = .all
+                        } label: {
+                            if model.cdFilter == .all {
+                                Label("All Media (\(model.games.count.formatted()))", systemImage: "checkmark")
+                            } else {
+                                Text("All Media (\(model.games.count.formatted()))")
+                            }
+                        }
+                        Button {
+                            model.cdFilter = .cdOnly
+                        } label: {
+                            if model.cdFilter == .cdOnly {
+                                Label("Games with CD (\(model.totalCDGames.formatted()))", systemImage: "checkmark")
+                            } else {
+                                Text("Games with CD (\(model.totalCDGames.formatted()))")
+                            }
+                        }
+                        Button {
+                            model.cdFilter = .noCD
+                        } label: {
+                            let nonCD = max(0, model.games.count - model.totalCDGames)
+                            if model.cdFilter == .noCD {
+                                Label("No CD / Floppy & HDD (\(nonCD.formatted()))", systemImage: "checkmark")
+                            } else {
+                                Text("No CD / Floppy & HDD (\(nonCD.formatted()))")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "opticaldisc")
+                                .font(.caption2)
+                            Text(cdButtonTitle)
+                                .font(.caption.weight(model.cdFilter != .all ? .semibold : .regular))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(model.cdFilter != .all ? Color.accentColor : Color.primary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        model.cdFilter != .all ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 6)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                model.cdFilter != .all ? Color.accentColor.opacity(0.6) : Color(nsColor: .separatorColor),
+                                lineWidth: 1
+                            )
+                    )
+                    .help("Filter by games that include CD-ROM images")
+                }
             }
 
             if model.hasActiveFilters {
@@ -347,9 +388,28 @@ struct ContentView: View {
         .foregroundStyle(active ? Color.accentColor : Color.primary)
     }
 
+    private func curatedListMenuButton(_ list: CuratedListFilter) -> some View {
+        let count = model.curatedListCounts[list] ?? 0
+        let label = "\(list.menuTitle) (\(count.formatted()))"
+        return Button {
+            model.curatedListFilter = list
+        } label: {
+            if model.curatedListFilter == list {
+                Label(label, systemImage: "checkmark")
+            } else {
+                Text(label)
+            }
+        }
+    }
+
     private var activeFilterChipsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
+                if model.curatedListFilter != .all {
+                    removableFilterChip(model.curatedListFilter.menuTitle) {
+                        model.curatedListFilter = .all
+                    }
+                }
                 if model.cdFilter != .all {
                     removableFilterChip(model.cdFilter == .cdOnly ? "Has CD" : "No CD") {
                         model.cdFilter = .all
@@ -1354,6 +1414,7 @@ private struct GameRow: View {
     let game: Game
     let isSelected: Bool
     let isPreviewed: Bool
+    var showRankBadge: Bool = false
     let onToggle: () -> Void
     let onPreview: () -> Void
     @State private var isHovering = false
@@ -1365,6 +1426,13 @@ private struct GameRow: View {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                         .imageScale(.medium)
+
+                    if showRankBadge, let rank = game.communityRank {
+                        Text("#\(rank)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 26, alignment: .trailing)
+                    }
 
                     Text(game.displayName)
                         .lineLimit(1)

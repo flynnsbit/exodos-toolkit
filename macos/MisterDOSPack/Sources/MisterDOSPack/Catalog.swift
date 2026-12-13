@@ -9,13 +9,23 @@ struct Game: Identifiable, Hashable {
     let year: String?
     let genres: [String]
     let hasCD: Bool
+    let isFavorite: Bool
+    let communityRank: Int?
+    let communityRating: Double?
+    let inTop300Pack: Bool
+    let playlists: Set<String>
 
     init(
         title: String,
         dosname: String,
         genres: [String] = [],
         hasCD: Bool = false,
-        yearOverride: String? = nil
+        yearOverride: String? = nil,
+        isFavorite: Bool = false,
+        communityRank: Int? = nil,
+        communityRating: Double? = nil,
+        inTop300Pack: Bool = false,
+        playlists: Set<String> = []
     ) {
         self.title = title
         self.dosname = dosname
@@ -24,6 +34,11 @@ struct Game: Identifiable, Hashable {
         self.year = parsed.year ?? yearOverride
         self.genres = genres
         self.hasCD = hasCD
+        self.isFavorite = isFavorite
+        self.communityRank = communityRank
+        self.communityRating = communityRating
+        self.inTop300Pack = inTop300Pack
+        self.playlists = playlists
     }
 
     private static func splitTitleAndYear(_ title: String) -> (name: String, year: String?) {
@@ -48,9 +63,14 @@ enum Catalog {
         let genres: [String]
         let hasCD: Bool
         let year: String?
+        let isFavorite: Bool
+        let communityRank: Int?
+        let communityRating: Double?
+        let inTop300Pack: Bool
+        let playlists: Set<String>
     }
 
-    /// Load optional `eXoDOSv6_metadata.tsv` (dosname \t genres \t has_cd \t year) next to the CSV.
+    /// Load optional `eXoDOSv6_metadata.tsv` (dosname \t genres \t has_cd \t year [\t favorite \t community_rank \t rating \t top300_pack \t playlists]) next to the CSV.
     private static func loadMetadata(nextTo csvPath: String) -> [String: MetaEntry] {
         let metaURL = URL(fileURLWithPath: csvPath)
             .deletingLastPathComponent()
@@ -77,7 +97,23 @@ enum Catalog {
             let hasCD = cols[2].trimmingCharacters(in: .whitespaces) == "1"
             let yearRaw = cols.count >= 4 ? String(cols[3]).trimmingCharacters(in: .whitespaces) : ""
             let year = (yearRaw.count == 4 && yearRaw.allSatisfy(\.isNumber)) ? yearRaw : nil
-            map[key] = MetaEntry(genres: genres, hasCD: hasCD, year: year)
+            let isFav = cols.count >= 5 && cols[4].trimmingCharacters(in: .whitespaces) == "1"
+            let rank = cols.count >= 6 ? Int(cols[5].trimmingCharacters(in: .whitespaces)) : nil
+            let rating = cols.count >= 7 ? Double(cols[6].trimmingCharacters(in: .whitespaces)) : nil
+            let inTop300 = cols.count >= 8 && cols[7].trimmingCharacters(in: .whitespaces) == "1"
+            let playlists: Set<String> = cols.count >= 9
+                ? Set(cols[8].split(separator: "|").map { String($0).trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+                : []
+            map[key] = MetaEntry(
+                genres: genres,
+                hasCD: hasCD,
+                year: year,
+                isFavorite: isFav,
+                communityRank: rank,
+                communityRating: rating,
+                inTop300Pack: inTop300,
+                playlists: playlists
+            )
         }
         return map
     }
@@ -106,7 +142,12 @@ enum Catalog {
                 dosname: dosname,
                 genres: meta?.genres ?? [],
                 hasCD: (meta?.hasCD ?? false) || inferredCD,
-                yearOverride: meta?.year
+                yearOverride: meta?.year,
+                isFavorite: meta?.isFavorite ?? false,
+                communityRank: meta?.communityRank,
+                communityRating: meta?.communityRating,
+                inTop300Pack: meta?.inTop300Pack ?? false,
+                playlists: meta?.playlists ?? []
             ))
         }
         games.sort {

@@ -22,6 +22,70 @@ enum CDFilterMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum CuratedListFilter: String, CaseIterable, Identifiable {
+    case all = "all"
+    case exodosFavorites = "favs"
+    case communityTop300 = "top300"
+    case communityTop500 = "top500"
+    case misterTop300 = "pack300"
+    case mt32 = "mt32"
+    case sc55 = "sc55"
+    case gus = "gus"
+    case glide3dfx = "3dfx"
+    case qualityFreeware = "freeware"
+
+    var id: String { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .all: return "All Games"
+        case .exodosFavorites: return "eXoDOS Favorites"
+        case .communityTop300: return "Community Top 300"
+        case .communityTop500: return "Community Top 500"
+        case .misterTop300: return "Top 300 Packlist"
+        case .mt32: return "Roland MT-32"
+        case .sc55: return "Roland Sound Canvas"
+        case .gus: return "Gravis Ultrasound (GUS)"
+        case .glide3dfx: return "3dfx Voodoo"
+        case .qualityFreeware: return "Quality Freeware"
+        }
+    }
+
+    var pillTitle: String {
+        switch self {
+        case .all: return "Top"
+        case .exodosFavorites: return "Favorites"
+        case .communityTop300: return "Top 300"
+        case .communityTop500: return "Top 500"
+        case .misterTop300: return "Pack 300"
+        case .mt32: return "MT-32"
+        case .sc55: return "SC-55"
+        case .gus: return "GUS"
+        case .glide3dfx: return "3dfx"
+        case .qualityFreeware: return "Freeware"
+        }
+    }
+
+    var isRankedByCommunity: Bool {
+        self == .communityTop300 || self == .communityTop500
+    }
+
+    func matches(_ game: Game) -> Bool {
+        switch self {
+        case .all: return true
+        case .exodosFavorites: return game.isFavorite
+        case .communityTop300: return (game.communityRank ?? Int.max) <= 300
+        case .communityTop500: return (game.communityRank ?? Int.max) <= 500
+        case .misterTop300: return game.inTop300Pack
+        case .mt32: return game.playlists.contains("mt32")
+        case .sc55: return game.playlists.contains("sc55")
+        case .gus: return game.playlists.contains("gus")
+        case .glide3dfx: return game.playlists.contains("3dfx")
+        case .qualityFreeware: return game.playlists.contains("freeware")
+        }
+    }
+}
+
 enum ReadmePreviewStyle: String, CaseIterable, Identifiable {
     case art = "art"
     case metadata = "metadata"
@@ -225,6 +289,8 @@ final class PackModel: ObservableObject {
     @Published var selectedGenres = Set<String>()
     @Published var selectedYears = Set<String>()
     @Published var cdFilter: CDFilterMode = .all
+    @Published var curatedListFilter: CuratedListFilter = .all
+    @Published var curatedListCounts: [CuratedListFilter: Int] = [:]
     @Published var availableGenres: [FacetCount] = []
     @Published var availableYears: [FacetCount] = []
     @Published var totalCDGames: Int = 0
@@ -895,6 +961,12 @@ final class PackModel: ObservableObject {
             .sorted { $0.name < $1.name }
         totalCDGames = cdCount
 
+        var listCounts: [CuratedListFilter: Int] = [:]
+        for list in CuratedListFilter.allCases {
+            listCounts[list] = list == .all ? loaded.count : loaded.filter { list.matches($0) }.count
+        }
+        curatedListCounts = listCounts
+
         selectedGenres = selectedGenres.intersection(Set(genreCounts.keys))
         selectedYears = selectedYears.intersection(Set(yearCounts.keys))
 
@@ -911,13 +983,14 @@ final class PackModel: ObservableObject {
     }
 
     var hasActiveFilters: Bool {
-        !selectedGenres.isEmpty || !selectedYears.isEmpty || cdFilter != .all
+        !selectedGenres.isEmpty || !selectedYears.isEmpty || cdFilter != .all || curatedListFilter != .all
     }
 
     func clearFilters() {
         selectedGenres.removeAll()
         selectedYears.removeAll()
         cdFilter = .all
+        curatedListFilter = .all
     }
 
     func toggleGenre(_ genre: String) {
@@ -965,8 +1038,11 @@ final class PackModel: ObservableObject {
 
     var filtered: [Game] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return games.filter { game in
+        let matched = games.filter { game in
             if filterMode == .selected && !selection.contains(game.title) {
+                return false
+            }
+            if curatedListFilter != .all && !curatedListFilter.matches(game) {
                 return false
             }
             switch cdFilter {
@@ -995,6 +1071,10 @@ final class PackModel: ObservableObject {
             }
             return true
         }
+        if curatedListFilter.isRankedByCommunity {
+            return matched.sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }
+        }
+        return matched
     }
 
     var selectedGames: [Game] {
