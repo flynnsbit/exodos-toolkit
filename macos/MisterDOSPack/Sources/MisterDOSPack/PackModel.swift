@@ -1522,9 +1522,27 @@ final class PackModel: ObservableObject {
         selection.remove(title)
     }
 
+    var allShownSelected: Bool {
+        let shown = filtered
+        return !shown.isEmpty && shown.allSatisfy { selection.contains($0.title) }
+    }
+
     func selectShown() {
-        for game in filtered {
+        let shown = filtered
+        for game in shown {
             selection.insert(game.title)
+        }
+        if generateReadmeAns, previewedGame == nil, let first = shown.first {
+            loadAnsiPreview(for: first, openSheet: false)
+        }
+    }
+
+    func deselectShown() {
+        for game in filtered {
+            selection.remove(game.title)
+        }
+        if selection.isEmpty && filterMode == .selected {
+            filterMode = .all
         }
     }
 

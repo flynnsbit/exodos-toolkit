@@ -308,25 +308,34 @@ struct ContentView: View {
                 activeFilterChipsRow
             }
 
-            HStack {
+            HStack(spacing: 10) {
                 Text(sidebarCountLabel)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer()
-                if isFilteredView,
-                   !model.filtered.isEmpty,
-                   model.filtered.count <= 50 {
-                    Button("Select \(model.filtered.count) matches") {
-                        model.selectShown()
+                if isFilteredView, !model.filtered.isEmpty {
+                    if model.allShownSelected {
+                        Button("Deselect All") {
+                            model.deselectShown()
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                    } else {
+                        Button("Select All (\(model.filtered.count))") {
+                            model.selectShown()
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
                     }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                } else if model.hasActiveFilters {
-                    Button("Reset filters") {
+                }
+                if model.hasActiveFilters {
+                    Button("Reset") {
                         model.clearFilters()
                     }
                     .buttonStyle(.link)
                     .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
             }
         }
