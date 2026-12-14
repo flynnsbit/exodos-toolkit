@@ -1387,6 +1387,15 @@ struct ContentView: View {
 
                 if !model.log.isEmpty {
                     Button {
+                        model.openLogFile()
+                    } label: {
+                        Label("Open Log", systemImage: "doc.text.magnifyingglass")
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .help("Open full build log in TextEdit / Console")
+
+                    Button {
                         model.copyLogToClipboard()
                     } label: {
                         Label("Copy", systemImage: "doc.on.doc")
@@ -1776,34 +1785,86 @@ private struct YearFilterPopover: View {
     }
 }
 
-private struct ReadOnlyLogView: View {
+private struct ReadOnlyLogView: NSViewRepresentable {
     let text: String
 
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView([.vertical, .horizontal]) {
-                Group {
-                    if text.isEmpty {
-                        Text("Build details will appear here when you build a pack.")
-                            .foregroundStyle(.secondary)
-                            .font(.callout)
-                            .frame(maxWidth: .infinity, minHeight: 160, alignment: .center)
-                    } else {
-                        Text(text)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                    }
-                }
-                Color.clear
-                    .frame(height: 1)
-                    .id("log-bottom")
-            }
-            .background(Color(nsColor: .textBackgroundColor))
-            .onChange(of: text.count) { _, _ in
-                proxy.scrollTo("log-bottom", anchor: .bottom)
-            }
+    final class Coordinator {
+        var lastRenderedLength = 0
+        var lastPrefixSample = ""
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = .textBackgroundColor
+
+        let textView = NSTextView()
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
+        textView.drawsBackground = true
+        textView.backgroundColor = .textBackgroundColor
+        textView.textColor = .labelColor
+        textView.font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        textView.textContainerInset = NSSize(width: 8, height: 8)
+        textView.isHorizontallyResizable = true
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = false
+        textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        let coord = context.coordinator
+
+        let displayText = text.isEmpty
+            ? "Build details will appear here when you build a pack."
+            : text
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
+            .foregroundColor: text.isEmpty ? NSColor.secondaryLabelColor : NSColor.labelColor,
+        ]
+
+        // Preserve scroll position if user scrolled up to read earlier lines.
+        let clipView = scrollView.contentView
+        let docHeight = textView.bounds.height
+        let visibleBottom = clipView.bounds.origin.y + clipView.bounds.height
+        let wasNearBottom = (docHeight - visibleBottom) <= 48 || coord.lastRenderedLength == 0
+
+        let prefixSample = String(displayText.prefix(64))
+        let isPureAppend = !text.isEmpty
+            && coord.lastRenderedLength > 0
+            && displayText.count > coord.lastRenderedLength
+            && prefixSample == coord.lastPrefixSample
+
+        if isPureAppend {
+            let startIdx = displayText.index(displayText.startIndex, offsetBy: coord.lastRenderedLength)
+            let delta = String(displayText[startIdx...])
+            textView.textStorage?.append(NSAttributedString(string: delta, attributes: attrs))
+            coord.lastRenderedLength = displayText.count
+        } else if displayText.count != coord.lastRenderedLength || prefixSample != coord.lastPrefixSample {
+            textView.textStorage?.setAttributedString(NSAttributedString(string: displayText, attributes: attrs))
+            coord.lastRenderedLength = text.isEmpty ? 0 : displayText.count
+            coord.lastPrefixSample = text.isEmpty ? "" : prefixSample
+        }
+
+        if wasNearBottom && !text.isEmpty {
+            textView.scrollToEndOfDocument(nil)
         }
     }
 }

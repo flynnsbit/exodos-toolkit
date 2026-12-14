@@ -1905,9 +1905,12 @@ final class PackModel: ObservableObject {
             var generatedCount = 0
             var reusedCount = 0
             var failedCount = 0
+            var activeModelArg = modelArg
             let total = games.count
 
-            for (idx, game) in games.enumerated() {
+            var idx = 0
+            while idx < total {
+                let game = games[idx]
                 let isCancelled: Bool = DispatchQueue.main.sync { self.cancelledByUser }
                 if isCancelled {
                     Task { @MainActor in
@@ -1924,15 +1927,18 @@ final class PackModel: ObservableObject {
                     && (cachePaths[game.title].map { FileManager.default.fileExists(atPath: $0) } ?? false)
                 if alreadyCached {
                     reusedCount += 1
+                    let currentIdx = idx
                     Task { @MainActor in
-                        self.append("  [\(idx + 1)/\(total)] \(game.title) — reusing cached AI ANSI art\n")
+                        self.append("  [\(currentIdx + 1)/\(total)] \(game.title) — reusing cached AI ANSI art\n")
                     }
+                    idx += 1
                     continue
                 }
 
+                let currentIdx = idx
                 Task { @MainActor in
-                    self.buildOutcome = .running(phase: "Generating AI ANSI art (\(idx + 1)/\(total)): \(game.title)…")
-                    self.append("  [\(idx + 1)/\(total)] Generating AI ANSI art for \(game.title)…\n")
+                    self.buildOutcome = .running(phase: "Generating AI ANSI art (\(currentIdx + 1)/\(total)): \(game.title)…")
+                    self.append("  [\(currentIdx + 1)/\(total)] Generating AI ANSI art for \(game.title)…\n")
                 }
 
                 let proc = Process()
@@ -1947,7 +1953,7 @@ final class PackModel: ObservableObject {
                     "--ai-enhance",
                     "--ai-provider", providerArg,
                     "--ai-api-key", apiKeyArg,
-                    "--ai-model", modelArg,
+                    "--ai-model", activeModelArg,
                     "--ai-endpoint", endpointArg,
                     "--ai-layout", layoutArg,
                     "--ai-title-style", titleStyleArg,
@@ -2036,13 +2042,41 @@ final class PackModel: ObservableObject {
                             let suffix = modelUsed.isEmpty ? "" : " · \(modelUsed)"
                             self.append("    ✓ Generated AI art (\(artData.count) bytes\(suffix)) — replaced in-app preview\n")
                         }
+                        idx += 1
                     } else {
-                        failedCount += 1
                         let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(proc.terminationStatus)"
                         let lastLine = errStr.split(separator: "\n").last.map(String.init) ?? errStr
+                        let lowErr = errStr.lowercased()
+                        let isQuotaExhausted = lowErr.contains("resource_exhausted")
+                            || lowErr.contains("code 429")
+                            || lowErr.contains("http 429")
+                            || lowErr.contains("usage limit reached")
+                            || lowErr.contains("hit its usage limit")
+                        let isThirdPartyQuota = lowErr.contains("third-party usage limit")
+                            || lowErr.contains("switch to gemini models")
+
+                        if isQuotaExhausted && isThirdPartyQuota && providerArg == "agy" && activeModelArg != "gemini-4-neon-high" {
+                            activeModelArg = "gemini-4-neon-high"
+                            Task { @MainActor in
+                                self.append("    ↻ Third-party model quota reached — switching remaining AI batch to gemini-4-neon-high and retrying \(game.title)…\n")
+                            }
+                            continue
+                        }
+
+                        failedCount += 1
                         Task { @MainActor in
                             self.append("    <WARNING> AI ANSI failed for \(game.title): \(lastLine) — falling back to local TheDraw art\n")
                         }
+
+                        if isQuotaExhausted {
+                            let remaining = total - idx - 1
+                            failedCount += max(0, remaining)
+                            Task { @MainActor in
+                                self.append("  ⚠ AI quota limit reached — stopping AI batch early so the pack build starts immediately (\(remaining) remaining games will use local 90s TheDraw art; all \(generatedCount + reusedCount) generated artworks are cached for next time).\n")
+                            }
+                            break
+                        }
+                        idx += 1
                     }
                 } catch {
                     failedCount += 1
@@ -2055,6 +2089,7 @@ final class PackModel: ObservableObject {
                     Task { @MainActor in
                         self.append("    <WARNING> Could not launch AI ANSI for \(game.title): \(errMsg)\n")
                     }
+                    idx += 1
                 }
             }
 
@@ -2160,7 +2195,9 @@ final class PackModel: ObservableObject {
                 } else if line.contains("Moving cd folder") {
                     buildOutcome = .running(phase: "Organizing external CD and floppy images…")
                 } else if line.contains("dosforge create:") || line.contains("Building ao486 VHD") {
-                    buildOutcome = .running(phase: "Building DOS 7.1 VHD image (this may take a few minutes)…")
+                    buildOutcome = .running(phase: "Building DOS VHD image on local SSD (this may take a few minutes)…")
+                } else if line.contains("Copying finished pack to") {
+                    buildOutcome = .running(phase: "Copying finished pack to destination folder…")
                 }
             }
         }
@@ -2168,6 +2205,7 @@ final class PackModel: ObservableObject {
 
     private func handleTermination(status: Int32, isToolInstall: Bool) {
         append("\nFinished with exit \(status).\n")
+        persistLogToDisk()
         refreshEnvironment()
         running = false
         isInstallingTools = false
@@ -2217,6 +2255,22 @@ final class PackModel: ObservableObject {
         }
     }
 
+    var lastBuildLogURL: URL {
+        URL(fileURLWithPath: "\(HostTools.home)/Library/Logs/MisterDOSPack/last-build.log")
+    }
+
+    func openLogFile() {
+        let url = lastBuildLogURL
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if !log.isEmpty {
+            try? log.write(to: url, atomically: true, encoding: .utf8)
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func copyLogToClipboard() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(log, forType: .string)
@@ -2229,6 +2283,16 @@ final class PackModel: ObservableObject {
 
     private func append(_ text: String) {
         log.append(text)
+    }
+
+    private func persistLogToDisk() {
+        let url = lastBuildLogURL
+        let text = log
+        DispatchQueue.global(qos: .utility).async {
+            let dir = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? text.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 
     private func safeFileName(_ name: String) -> String {
