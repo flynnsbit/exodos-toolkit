@@ -162,6 +162,13 @@ enum AiAnsiLayout: String, CaseIterable, Identifiable {
         case .split40: return "Split 40×25 Art + Dossier"
         }
     }
+
+    var shortLabel: String {
+        switch self {
+        case .full80: return "80×25"
+        case .split40: return "40×25"
+        }
+    }
 }
 
 enum AiAnsiTitleStyle: String, CaseIterable, Identifiable {
@@ -192,6 +199,15 @@ enum AiAnsiProvider: String, CaseIterable, Identifiable {
         case .antigravityCLI: return "Antigravity CLI (Subscription · Nano Banana)"
         case .gemini: return "Gemini API (API Key)"
         case .localOpenAI: return "Local LLM (Osaurus / Ollama)"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .off: return "Off"
+        case .antigravityCLI: return "Antigravity CLI"
+        case .gemini: return "Gemini API"
+        case .localOpenAI: return "Local LLM"
         }
     }
 
@@ -303,6 +319,8 @@ final class PackModel: ObservableObject {
     @Published var aiGeminiFreeTierOnly: Bool
     @Published var aiAnsiLayout: AiAnsiLayout
     @Published var aiAnsiTitleStyle: AiAnsiTitleStyle
+    @Published var autoGenerateAiAnsiOnBuild: Bool
+    @Published var regenerateExistingAiAnsiOnBuild: Bool
     @Published var aiAvailableModels: [AiModelOption] = []
     @Published var aiModelsLoading = false
     @Published var aiModelsStatus: String?
@@ -438,6 +456,8 @@ final class PackModel: ObservableObject {
             aiAnsiModel = storedAiModel
         }
         aiAnsiEndpoint = defaults.string(forKey: "aiAnsiEndpoint") ?? "http://127.0.0.1:1337/v1"
+        autoGenerateAiAnsiOnBuild = defaults.bool(forKey: "autoGenerateAiAnsiOnBuild")
+        regenerateExistingAiAnsiOnBuild = defaults.bool(forKey: "regenerateExistingAiAnsiOnBuild")
         hasCompletedWizard = defaults.bool(forKey: "hasCompletedWizard")
         // Never persist packName across launches so old pack names don't silently overwrite new packs.
         packName = ""
@@ -464,6 +484,8 @@ final class PackModel: ObservableObject {
         defaults.set(aiGeminiFreeTierOnly, forKey: "aiGeminiFreeTierOnly")
         defaults.set(aiAnsiLayout.rawValue, forKey: "aiAnsiLayout")
         defaults.set(aiAnsiTitleStyle.rawValue, forKey: "aiAnsiTitleStyle")
+        defaults.set(autoGenerateAiAnsiOnBuild, forKey: "autoGenerateAiAnsiOnBuild")
+        defaults.set(regenerateExistingAiAnsiOnBuild, forKey: "regenerateExistingAiAnsiOnBuild")
         defaults.set(hasCompletedWizard, forKey: "hasCompletedWizard")
     }
 
@@ -1447,6 +1469,55 @@ final class PackModel: ObservableObject {
         loadAnsiPreview(for: g, openSheet: false, aiEnhance: false, clearAiCache: true)
     }
 
+    /// True when an AI ANSI Artist provider & credentials are configured.
+    var canAutoGenerateAiAnsi: Bool {
+        guard aiAnsiProvider != .off else { return false }
+        if aiAnsiProvider == .gemini {
+            return !aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return true
+    }
+
+    /// Matches `ansi_studio._game_slug` + `default_ai_cache_dir()` on disk.
+    func aiAnsiDiskCachePath(for game: Game) -> String {
+        let rawBase = (game.dosname.isEmpty ? game.title : game.dosname)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        var slug = ""
+        var prevWasUnderscore = false
+        for scalar in rawBase.unicodeScalars {
+            let isAsciiAlnum = (scalar.value >= 48 && scalar.value <= 57) || (scalar.value >= 97 && scalar.value <= 122)
+            if isAsciiAlnum {
+                slug.unicodeScalars.append(scalar)
+                prevWasUnderscore = false
+            } else if !prevWasUnderscore && !slug.isEmpty {
+                slug.append("_")
+                prevWasUnderscore = true
+            }
+        }
+        while slug.hasSuffix("_") { slug.removeLast() }
+        if slug.isEmpty { slug = "game" }
+        if slug.count > 64 { slug = String(slug.prefix(64)) }
+
+        let envDir = ProcessInfo.processInfo.environment["MISTER_AI_ANSI_CACHE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cacheDir = envDir.isEmpty
+            ? "\(HostTools.home)/Library/Application Support/MisterDOSPack/ai_ansi_cache"
+            : envDir
+        return "\(cacheDir)/\(slug).ans"
+    }
+
+    func hasDiskCachedAiAnsi(for game: Game) -> Bool {
+        FileManager.default.fileExists(atPath: aiAnsiDiskCachePath(for: game))
+    }
+
+    var selectedGamesNeedingAiAnsiCount: Int {
+        if regenerateExistingAiAnsiOnBuild {
+            return selectedGames.count
+        }
+        return selectedGames.filter { !hasDiskCachedAiAnsi(for: $0) }.count
+    }
+
     func removeFromSelection(_ title: String) {
         selection.remove(title)
     }
@@ -1759,6 +1830,237 @@ final class PackModel: ObservableObject {
             : "Mode: MyMenu multi-game launcher\n")
         append("\(dosBase.shortLabel) · \(audioMode.shortLabel) · ~\(saveBufferPercent)% free space · \(generateReadmeAns ? readmePreviewStyle.shortLabel : "No README") · external CD/floppy media\n\n")
 
+        if generateReadmeAns && autoGenerateAiAnsiOnBuild {
+            if canAutoGenerateAiAnsi {
+                runBatchAiAnsiThenBuild(
+                    games: selectedGames,
+                    python: python,
+                    recipeURL: recipeURL,
+                    buildDosassets: buildDosassets
+                )
+                return
+            } else {
+                append("<WARNING> Auto-generate AI ANSI art is enabled, but no AI provider/key is configured in Settings (⌘,) — continuing with local TheDraw ANSI art.\n\n")
+            }
+        }
+
+        launchPackBuildProcess(python: python, recipeURL: recipeURL, buildDosassets: buildDosassets)
+    }
+
+    private func runBatchAiAnsiThenBuild(
+        games: [Game],
+        python: String,
+        recipeURL: URL,
+        buildDosassets: String
+    ) {
+        let scriptPath = URL(fileURLWithPath: converter)
+            .appendingPathComponent("mistereadmeans.py")
+            .path
+        guard FileManager.default.fileExists(atPath: scriptPath) else {
+            append("<WARNING> mistereadmeans.py not found in \(converter) — skipping AI ANSI batch generation.\n\n")
+            launchPackBuildProcess(python: python, recipeURL: recipeURL, buildDosassets: buildDosassets)
+            return
+        }
+
+        let colRoot = HostTools.normalizeCollectionRoot(collection)
+        let convDir = converter
+        let collectionKey = collection
+        let providerArg = aiAnsiProvider.rawValue
+        let providerTitle = aiAnsiProvider.shortTitle
+        let apiKeyArg = aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedModel = aiAnsiModel
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+            .first.map(String.init) ?? ""
+        let modelArg = cleanedModel.isEmpty ? aiAnsiProvider.defaultModel : cleanedModel
+        let endpointArg = aiAnsiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let layoutArg = aiAnsiLayout.rawValue
+        let titleStyleArg = aiAnsiTitleStyle.rawValue
+        let regenerateExisting = regenerateExistingAiAnsiOnBuild
+        let cachePaths: [String: String] = Dictionary(
+            uniqueKeysWithValues: games.map { ($0.title, aiAnsiDiskCachePath(for: $0)) }
+        )
+
+        append("=== AI ANSI Art Batch Generation (\(games.count) \(games.count == 1 ? "game" : "games") · \(providerTitle) · \(modelArg)) ===\n")
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            var generatedCount = 0
+            var reusedCount = 0
+            var failedCount = 0
+            let total = games.count
+
+            for (idx, game) in games.enumerated() {
+                let isCancelled: Bool = DispatchQueue.main.sync { self.cancelledByUser }
+                if isCancelled {
+                    Task { @MainActor in
+                        self.append("\nCancelled during AI ANSI art generation.\n")
+                        self.running = false
+                        self.isInstallingTools = false
+                        self.process = nil
+                        self.buildOutcome = .cancelled
+                    }
+                    return
+                }
+
+                let alreadyCached = !regenerateExisting
+                    && (cachePaths[game.title].map { FileManager.default.fileExists(atPath: $0) } ?? false)
+                if alreadyCached {
+                    reusedCount += 1
+                    Task { @MainActor in
+                        self.append("  [\(idx + 1)/\(total)] \(game.title) — reusing cached AI ANSI art\n")
+                    }
+                    continue
+                }
+
+                Task { @MainActor in
+                    self.buildOutcome = .running(phase: "Generating AI ANSI art (\(idx + 1)/\(total)): \(game.title)…")
+                    self.append("  [\(idx + 1)/\(total)] Generating AI ANSI art for \(game.title)…\n")
+                }
+
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: python)
+                proc.arguments = [
+                    scriptPath,
+                    "--title", game.title,
+                    "--dosname", game.dosname,
+                    "--collection", colRoot,
+                    "--year", game.year ?? "",
+                    "--genres", game.genres.joined(separator: "; "),
+                    "--ai-enhance",
+                    "--ai-provider", providerArg,
+                    "--ai-api-key", apiKeyArg,
+                    "--ai-model", modelArg,
+                    "--ai-endpoint", endpointArg,
+                    "--ai-layout", layoutArg,
+                    "--ai-title-style", titleStyleArg,
+                ]
+                proc.currentDirectoryURL = URL(fileURLWithPath: convDir)
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = "\(HostTools.home)/.local/bin:\(HostTools.pathEnvironment())"
+                env["PYTHONPATH"] = convDir
+                proc.environment = env
+
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                proc.standardOutput = outPipe
+                proc.standardError = errPipe
+
+                DispatchQueue.main.sync {
+                    self.process = proc
+                }
+
+                do {
+                    try proc.run()
+                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    proc.waitUntilExit()
+
+                    DispatchQueue.main.sync {
+                        if self.process === proc {
+                            self.process = nil
+                        }
+                    }
+
+                    let cancelledAfter = DispatchQueue.main.sync { self.cancelledByUser }
+                    if cancelledAfter {
+                        Task { @MainActor in
+                            self.append("\nCancelled during AI ANSI art generation.\n")
+                            self.running = false
+                            self.isInstallingTools = false
+                            self.process = nil
+                            self.buildOutcome = .cancelled
+                        }
+                        return
+                    }
+
+                    if proc.terminationStatus == 0,
+                       let obj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any],
+                       let artB64 = obj["art_b64"] as? String,
+                       let metaB64 = obj["metadata_b64"] as? String,
+                       let artData = Data(base64Encoded: artB64),
+                       let metaData = Data(base64Encoded: metaB64)
+                    {
+                        generatedCount += 1
+                        let resolvedTitle = (obj["title"] as? String) ?? game.title
+                        let fromXML = (obj["from_xml"] as? Bool) ?? false
+                        let modelUsed = ((obj["ai_model_used"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let rawBoxPath = ((obj["box_art_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let boxPath: String? = rawBoxPath.isEmpty ? nil : rawBoxPath
+                        let boxImg: NSImage? = boxPath.flatMap { NSImage(contentsOfFile: $0) }
+                        let artImg = AnsiRenderer.render(ansiData: artData, columns: 80, rows: 25)
+                        let metaImg = AnsiRenderer.render(ansiData: metaData, columns: 80, rows: 25)
+                        let cacheKey = "\(game.title)|\(collectionKey)"
+
+                        Task { @MainActor in
+                            // Replace the in-app cached preview AND live-display the newly generated AI art.
+                            let cached = CachedAnsiPreview(
+                                title: resolvedTitle,
+                                fromXML: fromXML,
+                                isAiEnhanced: true,
+                                artImage: artImg,
+                                metadataImage: metaImg,
+                                boxArtImage: boxImg,
+                                boxArtPath: boxPath
+                            )
+                            self.ansiPreviewCache[cacheKey] = cached
+                            self.previewedGame = game
+                            self.previewedGameTitle = resolvedTitle
+                            self.previewFromXML = fromXML
+                            self.previewIsAiEnhanced = true
+                            self.previewArtImage = artImg
+                            self.previewMetadataImage = metaImg
+                            self.previewBoxArtImage = boxImg
+                            self.previewBoxArtPath = boxPath
+                            self.previewLoading = false
+                            self.previewAiEnhancing = false
+                            self.previewError = nil
+
+                            let suffix = modelUsed.isEmpty ? "" : " · \(modelUsed)"
+                            self.append("    ✓ Generated AI art (\(artData.count) bytes\(suffix)) — replaced in-app preview\n")
+                        }
+                    } else {
+                        failedCount += 1
+                        let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(proc.terminationStatus)"
+                        let lastLine = errStr.split(separator: "\n").last.map(String.init) ?? errStr
+                        Task { @MainActor in
+                            self.append("    <WARNING> AI ANSI failed for \(game.title): \(lastLine) — falling back to local TheDraw art\n")
+                        }
+                    }
+                } catch {
+                    failedCount += 1
+                    DispatchQueue.main.sync {
+                        if self.process === proc {
+                            self.process = nil
+                        }
+                    }
+                    let errMsg = error.localizedDescription
+                    Task { @MainActor in
+                        self.append("    <WARNING> Could not launch AI ANSI for \(game.title): \(errMsg)\n")
+                    }
+                }
+            }
+
+            let summary = "AI ANSI batch complete: \(generatedCount) generated, \(reusedCount) cached\(failedCount > 0 ? ", \(failedCount) fallback" : "").\n\n"
+            Task { @MainActor in
+                if self.cancelledByUser {
+                    self.running = false
+                    self.isInstallingTools = false
+                    self.process = nil
+                    self.buildOutcome = .cancelled
+                    return
+                }
+                self.append(summary)
+                self.buildOutcome = .running(phase: "Building pack with generated ANSI art…")
+                self.launchPackBuildProcess(
+                    python: python,
+                    recipeURL: recipeURL,
+                    buildDosassets: buildDosassets
+                )
+            }
+        }
+    }
+
+    private func launchPackBuildProcess(python: String, recipeURL: URL, buildDosassets: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: python)
         proc.arguments = ["-u", "-m", "packcli", "build", "-f", recipeURL.path]

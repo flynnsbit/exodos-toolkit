@@ -576,6 +576,9 @@ struct ContentView: View {
                     specPill(model.audioMode.shortLabel, icon: "speaker.wave.2")
                     if model.generateReadmeAns {
                         specPill(model.readmePreviewStyle.shortLabel, icon: model.readmePreviewStyle == .art ? "paintbrush.pointed" : "doc.text")
+                        if model.autoGenerateAiAnsiOnBuild && model.canAutoGenerateAiAnsi {
+                            specPill("Auto AI Art", icon: "sparkles")
+                        }
                     }
                     specPill("~\(model.saveBufferPercent)% Free Space", icon: "chart.pie")
                     if model.selectedCDCount > 0 {
@@ -763,6 +766,51 @@ struct ContentView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+
+                        GridRow {
+                            Text("AI ANSI art")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Toggle("Auto-generate AI art for all selected games on build", isOn: $model.autoGenerateAiAnsiOnBuild)
+                                    .toggleStyle(.checkbox)
+                                    .disabled(model.running)
+
+                                if model.autoGenerateAiAnsiOnBuild {
+                                    Toggle("Regenerate games that already have AI art", isOn: $model.regenerateExistingAiAnsiOnBuild)
+                                        .toggleStyle(.checkbox)
+                                        .controlSize(.small)
+                                        .foregroundStyle(.secondary)
+                                        .disabled(model.running)
+                                        .padding(.leading, 18)
+
+                                    if !model.canAutoGenerateAiAnsi {
+                                        Text("Configure an AI Artist provider in Settings (⌘,) to enable auto-generation.")
+                                            .font(.caption)
+                                            .foregroundStyle(.orange)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    } else if model.selection.isEmpty {
+                                        Text("Uses \(model.aiAnsiProvider.shortTitle) (\(model.aiAnsiLayout.shortLabel)) and replaces each game's in-app preview.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    } else {
+                                        let toGen = model.selectedGamesNeedingAiAnsiCount
+                                        if toGen == 0 {
+                                            Text("All \(model.selection.count) selected games already have AI art cached (will be embedded directly).")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        } else {
+                                            Text("Will generate AI art for \(toGen) of \(model.selection.count) selected \(model.selection.count == 1 ? "game" : "games") via \(model.aiAnsiProvider.shortTitle) (\(model.aiAnsiLayout.shortLabel)) and replace in-app previews.")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     GridRow {
@@ -793,6 +841,8 @@ struct ContentView: View {
             model.refreshEnvironment()
         }
         .onChange(of: model.readmePreviewStyle) { _, _ in model.save() }
+        .onChange(of: model.autoGenerateAiAnsiOnBuild) { _, _ in model.save() }
+        .onChange(of: model.regenerateExistingAiAnsiOnBuild) { _, _ in model.save() }
         .onChange(of: model.aiAnsiProvider) { _, _ in model.save() }
         .onChange(of: model.aiAnsiApiKey) { _, _ in model.save() }
         .onChange(of: model.aiAnsiModel) { _, _ in model.save() }
@@ -1908,6 +1958,13 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: model.readmePreviewStyle) { _, _ in model.save() }
+
+                Toggle("Auto-generate AI ANSI art for all selected games on build", isOn: $model.autoGenerateAiAnsiOnBuild)
+                    .onChange(of: model.autoGenerateAiAnsiOnBuild) { _, _ in model.save() }
+                if model.autoGenerateAiAnsiOnBuild {
+                    Toggle("Regenerate games that already have AI art", isOn: $model.regenerateExistingAiAnsiOnBuild)
+                        .onChange(of: model.regenerateExistingAiAnsiOnBuild) { _, _ in model.save() }
+                }
             }
         }
     }
