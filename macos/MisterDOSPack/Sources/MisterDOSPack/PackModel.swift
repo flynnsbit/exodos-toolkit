@@ -329,18 +329,31 @@ final class PackModel: ObservableObject {
     private var aiVerifiedFreeModelsByKey: [String: Set<String>] = [:]
     @Published var showWizard = false
     @Published var packName: String = ""
-    @Published var query = ""
-    @Published var filterMode: GameFilterMode = .all
-    @Published var selectedGenres = Set<String>()
-    @Published var selectedYears = Set<String>()
-    @Published var cdFilter: CDFilterMode = .all
-    @Published var curatedListFilter: CuratedListFilter = .all
+    @Published var query = "" { didSet { if query != oldValue { recomputeFiltered() } } }
+    @Published var filterMode: GameFilterMode = .all { didSet { if filterMode != oldValue { recomputeFiltered() } } }
+    @Published var selectedGenres = Set<String>() { didSet { if selectedGenres != oldValue { recomputeFiltered() } } }
+    @Published var selectedYears = Set<String>() { didSet { if selectedYears != oldValue { recomputeFiltered() } } }
+    @Published var cdFilter: CDFilterMode = .all { didSet { if cdFilter != oldValue { recomputeFiltered() } } }
+    @Published var curatedListFilter: CuratedListFilter = .all { didSet { if curatedListFilter != oldValue { recomputeFiltered() } } }
     @Published var curatedListCounts: [CuratedListFilter: Int] = [:]
     @Published var availableGenres: [FacetCount] = []
     @Published var availableYears: [FacetCount] = []
     @Published var totalCDGames: Int = 0
-    @Published var games: [Game] = []
-    @Published var selection = Set<String>()
+    @Published var games: [Game] = [] { didSet { recomputeSelectionDerived(); recomputeFiltered() } }
+    @Published var selection = Set<String>() {
+        didSet {
+            if selection != oldValue {
+                recomputeSelectionDerived()
+                if filterMode == .selected {
+                    recomputeFiltered()
+                }
+            }
+        }
+    }
+    @Published private(set) var filtered: [Game] = []
+    @Published private(set) var selectedGames: [Game] = []
+    @Published private(set) var selectedCDCount: Int = 0
+    @Published private(set) var aiAnsiCachedSlugs = Set<String>()
     @Published var log = ""
     @Published var running = false
     @Published var isInstallingTools = false
@@ -371,17 +384,37 @@ final class PackModel: ObservableObject {
     @Published var previewIsAiEnhanced = false
     @Published var showAnsiPreviewSheet = false
 
-    private struct CachedAnsiPreview {
+    private final class CachedAnsiPreview {
         let title: String
         let fromXML: Bool
         let isAiEnhanced: Bool
         let artImage: NSImage?
         let metadataImage: NSImage?
-        let boxArtImage: NSImage?
         let boxArtPath: String?
+
+        init(
+            title: String,
+            fromXML: Bool,
+            isAiEnhanced: Bool,
+            artImage: NSImage?,
+            metadataImage: NSImage?,
+            boxArtPath: String?
+        ) {
+            self.title = title
+            self.fromXML = fromXML
+            self.isAiEnhanced = isAiEnhanced
+            self.artImage = artImage
+            self.metadataImage = metadataImage
+            self.boxArtPath = boxArtPath
+        }
     }
-    private var ansiPreviewCache: [String: CachedAnsiPreview] = [:]
+    private let ansiPreviewCache: NSCache<NSString, CachedAnsiPreview> = {
+        let c = NSCache<NSString, CachedAnsiPreview>()
+        c.countLimit = 40
+        return c
+    }()
     private var previewRequestID: Int = 0
+    private var isBatchFilterMutation = false
 
     private var process: Process?
     private var cancelledByUser = false
@@ -461,6 +494,7 @@ final class PackModel: ObservableObject {
         hasCompletedWizard = defaults.bool(forKey: "hasCompletedWizard")
         // Never persist packName across launches so old pack names don't silently overwrite new packs.
         packName = ""
+        refreshAiAnsiCacheIndex()
     }
 
     func save() {
@@ -1173,10 +1207,13 @@ final class PackModel: ObservableObject {
     }
 
     func clearFilters() {
+        isBatchFilterMutation = true
         selectedGenres.removeAll()
         selectedYears.removeAll()
         cdFilter = .all
         curatedListFilter = .all
+        isBatchFilterMutation = false
+        recomputeFiltered()
     }
 
     func toggleGenre(_ genre: String) {
@@ -1222,53 +1259,84 @@ final class PackModel: ObservableObject {
         return Set(matching).isSubset(of: selectedYears)
     }
 
-    var filtered: [Game] {
+    private func recomputeFiltered() {
+        guard !isBatchFilterMutation else { return }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let matched = games.filter { game in
-            if filterMode == .selected && !selection.contains(game.title) {
-                return false
+        let hasNeedle = !needle.isEmpty
+        let hasGenres = !selectedGenres.isEmpty
+        let hasYears = !selectedYears.isEmpty
+        let checkSelected = (filterMode == .selected)
+        let checkCurated = (curatedListFilter != .all)
+
+        var matched: [Game] = []
+        matched.reserveCapacity(min(games.count, 512))
+        for game in games {
+            if checkSelected && !selection.contains(game.title) {
+                continue
             }
-            if curatedListFilter != .all && !curatedListFilter.matches(game) {
-                return false
+            if checkCurated && !curatedListFilter.matches(game) {
+                continue
             }
             switch cdFilter {
             case .all:
                 break
             case .cdOnly:
-                if !game.hasCD { return false }
+                if !game.hasCD { continue }
             case .noCD:
-                if game.hasCD { return false }
+                if game.hasCD { continue }
             }
-            if !selectedGenres.isEmpty {
+            if hasGenres {
                 if !game.genres.contains(where: { selectedGenres.contains($0) }) {
-                    return false
+                    continue
                 }
             }
-            if !selectedYears.isEmpty {
-                guard let y = game.year, selectedYears.contains(y) else { return false }
+            if hasYears {
+                guard let y = game.year, selectedYears.contains(y) else { continue }
             }
-            if !needle.isEmpty {
-                let matchesTitle = game.title.lowercased().contains(needle)
-                let matchesDosname = game.dosname.lowercased().contains(needle)
-                let matchesGenre = game.genres.contains { $0.lowercased().contains(needle) }
+            if hasNeedle {
+                let matchesTitle = game.searchTitleLower.contains(needle)
+                let matchesDosname = !matchesTitle && game.searchDosnameLower.contains(needle)
+                let matchesGenre = !matchesTitle && !matchesDosname && game.searchGenresLower.contains { $0.contains(needle) }
                 if !(matchesTitle || matchesDosname || matchesGenre) {
-                    return false
+                    continue
                 }
             }
-            return true
+            matched.append(game)
         }
         if curatedListFilter.isRankedByCommunity {
-            return matched.sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }
+            matched.sort { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }
         }
-        return matched
+        filtered = matched
     }
 
-    var selectedGames: [Game] {
-        games.filter { selection.contains($0.title) }
+    private func recomputeSelectionDerived() {
+        if selection.isEmpty {
+            selectedGames = []
+            selectedCDCount = 0
+            return
+        }
+        var picked: [Game] = []
+        picked.reserveCapacity(selection.count)
+        var cd = 0
+        for game in games where selection.contains(game.title) {
+            picked.append(game)
+            if game.hasCD { cd += 1 }
+        }
+        selectedGames = picked
+        selectedCDCount = cd
     }
 
-    var selectedCDCount: Int {
-        selectedGames.filter(\.hasCD).count
+    /// Lazily decodes `previewBoxArtImage` off-main-thread only when the user views the Box Art tab.
+    func ensurePreviewBoxArtLoaded() {
+        guard previewBoxArtImage == nil, let path = previewBoxArtPath, !path.isEmpty else { return }
+        let expectedPath = path
+        DispatchQueue.global(qos: .userInitiated).async {
+            let img = NSImage(contentsOfFile: expectedPath)
+            Task { @MainActor in
+                guard self.previewBoxArtPath == expectedPath else { return }
+                self.previewBoxArtImage = img
+            }
+        }
     }
 
     func toggleSelection(_ game: Game) {
@@ -1287,14 +1355,14 @@ final class PackModel: ObservableObject {
         if openSheet {
             showAnsiPreviewSheet = true
         }
-        let cacheKey = "\(game.title)|\(collection)"
-        if !aiEnhance && !clearAiCache, let cached = ansiPreviewCache[cacheKey] {
+        let cacheKeyStr = "\(game.title)|\(collection)"
+        if !aiEnhance && !clearAiCache, let cached = ansiPreviewCache.object(forKey: cacheKeyStr as NSString) {
             previewedGameTitle = cached.title
             previewFromXML = cached.fromXML
             previewIsAiEnhanced = cached.isAiEnhanced
             previewArtImage = cached.artImage
             previewMetadataImage = cached.metadataImage
-            previewBoxArtImage = cached.boxArtImage
+            previewBoxArtImage = nil
             previewBoxArtPath = cached.boxArtPath
             previewLoading = false
             previewAiEnhancing = false
@@ -1420,9 +1488,9 @@ final class PackModel: ObservableObject {
                 let isAi = (obj["is_ai_enhanced"] as? Bool) ?? false
                 let rawBoxPath = ((obj["box_art_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let boxPath: String? = rawBoxPath.isEmpty ? nil : rawBoxPath
-                let boxImg: NSImage? = boxPath.flatMap { NSImage(contentsOfFile: $0) }
                 let artImg = AnsiRenderer.render(ansiData: artData, columns: 80, rows: 25)
                 let metaImg = AnsiRenderer.render(ansiData: metaData, columns: 80, rows: 25)
+                let gameSlug = game.aiCacheSlug
 
                 Task { @MainActor in
                     let cached = CachedAnsiPreview(
@@ -1431,17 +1499,21 @@ final class PackModel: ObservableObject {
                         isAiEnhanced: isAi,
                         artImage: artImg,
                         metadataImage: metaImg,
-                        boxArtImage: boxImg,
                         boxArtPath: boxPath
                     )
-                    self.ansiPreviewCache[cacheKey] = cached
+                    self.ansiPreviewCache.setObject(cached, forKey: cacheKeyStr as NSString)
+                    if isAi {
+                        self.aiAnsiCachedSlugs.insert(gameSlug)
+                    } else if clearAiCache {
+                        self.aiAnsiCachedSlugs.remove(gameSlug)
+                    }
                     guard self.previewRequestID == reqID else { return }
                     self.previewedGameTitle = resolvedTitle
                     self.previewFromXML = fromXML
                     self.previewIsAiEnhanced = isAi
                     self.previewArtImage = artImg
                     self.previewMetadataImage = metaImg
-                    self.previewBoxArtImage = boxImg
+                    self.previewBoxArtImage = nil
                     self.previewBoxArtPath = boxPath
                     self.previewLoading = false
                     self.previewAiEnhancing = false
@@ -1478,44 +1550,45 @@ final class PackModel: ObservableObject {
         return true
     }
 
-    /// Matches `ansi_studio._game_slug` + `default_ai_cache_dir()` on disk.
-    func aiAnsiDiskCachePath(for game: Game) -> String {
-        let rawBase = (game.dosname.isEmpty ? game.title : game.dosname)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        var slug = ""
-        var prevWasUnderscore = false
-        for scalar in rawBase.unicodeScalars {
-            let isAsciiAlnum = (scalar.value >= 48 && scalar.value <= 57) || (scalar.value >= 97 && scalar.value <= 122)
-            if isAsciiAlnum {
-                slug.unicodeScalars.append(scalar)
-                prevWasUnderscore = false
-            } else if !prevWasUnderscore && !slug.isEmpty {
-                slug.append("_")
-                prevWasUnderscore = true
-            }
-        }
-        while slug.hasSuffix("_") { slug.removeLast() }
-        if slug.isEmpty { slug = "game" }
-        if slug.count > 64 { slug = String(slug.prefix(64)) }
-
+    var aiAnsiCacheDirectory: String {
         let envDir = ProcessInfo.processInfo.environment["MISTER_AI_ANSI_CACHE"]?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let cacheDir = envDir.isEmpty
+        return envDir.isEmpty
             ? "\(HostTools.home)/Library/Application Support/MisterDOSPack/ai_ansi_cache"
             : envDir
-        return "\(cacheDir)/\(slug).ans"
+    }
+
+    /// Scans the AI ANSI cache directory once into an in-memory Set so SwiftUI redraws do zero disk I/O.
+    func refreshAiAnsiCacheIndex() {
+        let dir = aiAnsiCacheDirectory
+        var slugs = Set<String>()
+        if let items = try? FileManager.default.contentsOfDirectory(atPath: dir) {
+            slugs.reserveCapacity(items.count)
+            for item in items where item.hasSuffix(".ans") {
+                slugs.insert(String(item.dropLast(4)))
+            }
+        }
+        aiAnsiCachedSlugs = slugs
+    }
+
+    /// Matches `ansi_studio._game_slug` + `default_ai_cache_dir()` on disk.
+    func aiAnsiDiskCachePath(for game: Game) -> String {
+        "\(aiAnsiCacheDirectory)/\(game.aiCacheSlug).ans"
     }
 
     func hasDiskCachedAiAnsi(for game: Game) -> Bool {
-        FileManager.default.fileExists(atPath: aiAnsiDiskCachePath(for: game))
+        aiAnsiCachedSlugs.contains(game.aiCacheSlug)
     }
 
     var selectedGamesNeedingAiAnsiCount: Int {
         if regenerateExistingAiAnsiOnBuild {
             return selectedGames.count
         }
-        return selectedGames.filter { !hasDiskCachedAiAnsi(for: $0) }.count
+        var count = 0
+        for g in selectedGames where !aiAnsiCachedSlugs.contains(g.aiCacheSlug) {
+            count += 1
+        }
+        return count
     }
 
     func removeFromSelection(_ title: String) {
@@ -1895,24 +1968,206 @@ final class PackModel: ObservableObject {
         let layoutArg = aiAnsiLayout.rawValue
         let titleStyleArg = aiAnsiTitleStyle.rawValue
         let regenerateExisting = regenerateExistingAiAnsiOnBuild
-        let cachePaths: [String: String] = Dictionary(
-            uniqueKeysWithValues: games.map { ($0.title, aiAnsiDiskCachePath(for: $0)) }
+        let workerCount = (providerArg == "agy") ? 3 : 4
+        let gamesByTitle: [String: Game] = Dictionary(
+            uniqueKeysWithValues: games.map { ($0.title, $0) }
         )
 
-        append("=== AI ANSI Art Batch Generation (\(games.count) \(games.count == 1 ? "game" : "games") · \(providerTitle) · \(modelArg)) ===\n")
+        let batchPayload: [[String: Any]] = games.map { game in
+            [
+                "title": game.title,
+                "dosname": game.dosname,
+                "year": game.year ?? "",
+                "genres": game.genres.joined(separator: "; "),
+                "regenerate": regenerateExisting,
+            ]
+        }
+        let batchFileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mister-ai-batch-\(UUID().uuidString.prefix(8)).json")
+        do {
+            let data = try JSONSerialization.data(withJSONObject: batchPayload)
+            try data.write(to: batchFileURL, options: .atomic)
+        } catch {
+            append("<WARNING> Could not write AI batch manifest: \(error.localizedDescription) — skipping AI ANSI batch.\n\n")
+            launchPackBuildProcess(python: python, recipeURL: recipeURL, buildDosassets: buildDosassets)
+            return
+        }
+
+        append("=== AI ANSI Art Batch Generation (\(games.count) \(games.count == 1 ? "game" : "games") · \(providerTitle) · \(modelArg) · \(workerCount) parallel workers) ===\n")
 
         DispatchQueue.global(qos: .userInitiated).async {
+            defer {
+                try? FileManager.default.removeItem(at: batchFileURL)
+            }
             var generatedCount = 0
             var reusedCount = 0
             var failedCount = 0
-            var activeModelArg = modelArg
+            var completedCount = 0
             let total = games.count
 
-            var idx = 0
-            while idx < total {
-                let game = games[idx]
-                let isCancelled: Bool = DispatchQueue.main.sync { self.cancelledByUser }
-                if isCancelled {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: python)
+            proc.arguments = [
+                "-u",
+                scriptPath,
+                "--batch-file", batchFileURL.path,
+                "--workers", "\(workerCount)",
+                "--collection", colRoot,
+                "--ai-provider", providerArg,
+                "--ai-api-key", apiKeyArg,
+                "--ai-model", modelArg,
+                "--ai-endpoint", endpointArg,
+                "--ai-layout", layoutArg,
+                "--ai-title-style", titleStyleArg,
+            ]
+            proc.currentDirectoryURL = URL(fileURLWithPath: convDir)
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "\(HostTools.home)/.local/bin:\(HostTools.pathEnvironment())"
+            env["PYTHONPATH"] = convDir
+            proc.environment = env
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+
+            DispatchQueue.main.sync {
+                self.process = proc
+            }
+
+            func handleEventLine(_ line: String) {
+                guard let lineData = line.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      let event = obj["event"] as? String
+                else { return }
+
+                let title = (obj["title"] as? String) ?? ""
+                let idx = (obj["index"] as? Int) ?? 0
+                let slot = idx >= 0 ? "[\(idx + 1)/\(total)]" : ""
+
+                switch event {
+                case "reused":
+                    reusedCount += 1
+                    completedCount += 1
+                    let slug = (obj["slug"] as? String) ?? gamesByTitle[title]?.aiCacheSlug ?? ""
+                    Task { @MainActor in
+                        if !slug.isEmpty { self.aiAnsiCachedSlugs.insert(slug) }
+                        self.append("  \(slot) \(title) — reusing cached AI ANSI art\n")
+                    }
+                case "started":
+                    let doneSoFar = completedCount
+                    Task { @MainActor in
+                        self.buildOutcome = .running(phase: "Generating AI ANSI art (\(doneSoFar)/\(total) done, \(workerCount) workers): \(title)…")
+                        self.append("  \(slot) Generating AI ANSI art for \(title)…\n")
+                    }
+                case "model_switch":
+                    let newModel = (obj["new_model"] as? String) ?? "gemini-4-neon-high"
+                    Task { @MainActor in
+                        self.append("    ↻ Third-party model quota reached — switching remaining AI batch to \(newModel)…\n")
+                    }
+                case "done":
+                    generatedCount += 1
+                    completedCount += 1
+                    let resolvedTitle = (obj["resolved_title"] as? String) ?? title
+                    let fromXML = (obj["from_xml"] as? Bool) ?? false
+                    let modelUsed = ((obj["ai_model_used"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let rawBoxPath = ((obj["box_art_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let boxPath: String? = rawBoxPath.isEmpty ? nil : rawBoxPath
+                    let slug = (obj["slug"] as? String) ?? gamesByTitle[title]?.aiCacheSlug ?? ""
+                    let artData = (obj["art_b64"] as? String).flatMap { Data(base64Encoded: $0) }
+                    let metaData = (obj["metadata_b64"] as? String).flatMap { Data(base64Encoded: $0) }
+                    let artImg = artData.flatMap { AnsiRenderer.render(ansiData: $0, columns: 80, rows: 25) }
+                    let metaImg = metaData.flatMap { AnsiRenderer.render(ansiData: $0, columns: 80, rows: 25) }
+                    let artByteCount = (obj["art_bytes"] as? Int) ?? (artData?.count ?? 0)
+                    let cacheKeyStr = "\(title)|\(collectionKey)"
+                    let gameObj = gamesByTitle[title]
+                    let doneNow = completedCount
+
+                    Task { @MainActor in
+                        if !slug.isEmpty { self.aiAnsiCachedSlugs.insert(slug) }
+                        let cached = CachedAnsiPreview(
+                            title: resolvedTitle,
+                            fromXML: fromXML,
+                            isAiEnhanced: true,
+                            artImage: artImg,
+                            metadataImage: metaImg,
+                            boxArtPath: boxPath
+                        )
+                        self.ansiPreviewCache.setObject(cached, forKey: cacheKeyStr as NSString)
+                        if let g = gameObj {
+                            self.previewedGame = g
+                        }
+                        self.previewedGameTitle = resolvedTitle
+                        self.previewFromXML = fromXML
+                        self.previewIsAiEnhanced = true
+                        self.previewArtImage = artImg
+                        self.previewMetadataImage = metaImg
+                        self.previewBoxArtImage = nil
+                        self.previewBoxArtPath = boxPath
+                        self.previewLoading = false
+                        self.previewAiEnhancing = false
+                        self.previewError = nil
+                        self.buildOutcome = .running(phase: "Generating AI ANSI art (\(doneNow)/\(total) done)…")
+
+                        let suffix = modelUsed.isEmpty ? "" : " · \(modelUsed)"
+                        self.append("    ✓ \(slot) Generated AI art for \(title) (\(artByteCount) bytes\(suffix)) — replaced in-app preview\n")
+                    }
+                case "quota_exhausted":
+                    failedCount += 1
+                    completedCount += 1
+                    let errMsg = (obj["error"] as? String) ?? "AI quota limit reached"
+                    let remaining = max(0, total - completedCount)
+                    let savedSoFar = generatedCount + reusedCount
+                    Task { @MainActor in
+                        self.append("    <WARNING> \(slot) AI ANSI failed for \(title): \(errMsg)\n")
+                        self.append("  ⚠ AI quota limit reached — stopping AI batch early so the pack build starts immediately (\(remaining) remaining games will use local 90s TheDraw art; all \(savedSoFar) generated artworks are cached for next time).\n")
+                    }
+                case "skipped":
+                    failedCount += 1
+                    completedCount += 1
+                case "error":
+                    failedCount += 1
+                    completedCount += 1
+                    let errMsg = (obj["error"] as? String) ?? "Unknown error"
+                    Task { @MainActor in
+                        self.append("    <WARNING> \(slot) AI ANSI failed for \(title): \(errMsg) — falling back to local TheDraw art\n")
+                    }
+                default:
+                    break
+                }
+            }
+
+            do {
+                try proc.run()
+                let reader = outPipe.fileHandleForReading
+                var buffer = Data()
+                let newline = UInt8(ascii: "\n")
+                while true {
+                    let chunk = reader.availableData
+                    if chunk.isEmpty { break }
+                    buffer.append(chunk)
+                    while let nlIdx = buffer.firstIndex(of: newline) {
+                        let lineData = buffer[buffer.startIndex..<nlIdx]
+                        buffer.removeSubrange(buffer.startIndex...nlIdx)
+                        if let lineStr = String(data: lineData, encoding: .utf8), !lineStr.isEmpty {
+                            handleEventLine(lineStr)
+                        }
+                    }
+                }
+                if !buffer.isEmpty, let tail = String(data: buffer, encoding: .utf8), !tail.isEmpty {
+                    handleEventLine(tail)
+                }
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+
+                DispatchQueue.main.sync {
+                    if self.process === proc {
+                        self.process = nil
+                    }
+                }
+
+                let cancelledAfter = DispatchQueue.main.sync { self.cancelledByUser }
+                if cancelledAfter {
                     Task { @MainActor in
                         self.append("\nCancelled during AI ANSI art generation.\n")
                         self.running = false
@@ -1923,173 +2178,22 @@ final class PackModel: ObservableObject {
                     return
                 }
 
-                let alreadyCached = !regenerateExisting
-                    && (cachePaths[game.title].map { FileManager.default.fileExists(atPath: $0) } ?? false)
-                if alreadyCached {
-                    reusedCount += 1
-                    let currentIdx = idx
+                if proc.terminationStatus != 0,
+                   let errTxt = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !errTxt.isEmpty {
                     Task { @MainActor in
-                        self.append("  [\(currentIdx + 1)/\(total)] \(game.title) — reusing cached AI ANSI art\n")
+                        self.append("  <WARNING> AI batch worker exited \(proc.terminationStatus): \(errTxt)\n")
                     }
-                    idx += 1
-                    continue
                 }
-
-                let currentIdx = idx
-                Task { @MainActor in
-                    self.buildOutcome = .running(phase: "Generating AI ANSI art (\(currentIdx + 1)/\(total)): \(game.title)…")
-                    self.append("  [\(currentIdx + 1)/\(total)] Generating AI ANSI art for \(game.title)…\n")
-                }
-
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: python)
-                proc.arguments = [
-                    scriptPath,
-                    "--title", game.title,
-                    "--dosname", game.dosname,
-                    "--collection", colRoot,
-                    "--year", game.year ?? "",
-                    "--genres", game.genres.joined(separator: "; "),
-                    "--ai-enhance",
-                    "--ai-provider", providerArg,
-                    "--ai-api-key", apiKeyArg,
-                    "--ai-model", activeModelArg,
-                    "--ai-endpoint", endpointArg,
-                    "--ai-layout", layoutArg,
-                    "--ai-title-style", titleStyleArg,
-                ]
-                proc.currentDirectoryURL = URL(fileURLWithPath: convDir)
-                var env = ProcessInfo.processInfo.environment
-                env["PATH"] = "\(HostTools.home)/.local/bin:\(HostTools.pathEnvironment())"
-                env["PYTHONPATH"] = convDir
-                proc.environment = env
-
-                let outPipe = Pipe()
-                let errPipe = Pipe()
-                proc.standardOutput = outPipe
-                proc.standardError = errPipe
-
+            } catch {
                 DispatchQueue.main.sync {
-                    self.process = proc
+                    if self.process === proc {
+                        self.process = nil
+                    }
                 }
-
-                do {
-                    try proc.run()
-                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    proc.waitUntilExit()
-
-                    DispatchQueue.main.sync {
-                        if self.process === proc {
-                            self.process = nil
-                        }
-                    }
-
-                    let cancelledAfter = DispatchQueue.main.sync { self.cancelledByUser }
-                    if cancelledAfter {
-                        Task { @MainActor in
-                            self.append("\nCancelled during AI ANSI art generation.\n")
-                            self.running = false
-                            self.isInstallingTools = false
-                            self.process = nil
-                            self.buildOutcome = .cancelled
-                        }
-                        return
-                    }
-
-                    if proc.terminationStatus == 0,
-                       let obj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any],
-                       let artB64 = obj["art_b64"] as? String,
-                       let metaB64 = obj["metadata_b64"] as? String,
-                       let artData = Data(base64Encoded: artB64),
-                       let metaData = Data(base64Encoded: metaB64)
-                    {
-                        generatedCount += 1
-                        let resolvedTitle = (obj["title"] as? String) ?? game.title
-                        let fromXML = (obj["from_xml"] as? Bool) ?? false
-                        let modelUsed = ((obj["ai_model_used"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let rawBoxPath = ((obj["box_art_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let boxPath: String? = rawBoxPath.isEmpty ? nil : rawBoxPath
-                        let boxImg: NSImage? = boxPath.flatMap { NSImage(contentsOfFile: $0) }
-                        let artImg = AnsiRenderer.render(ansiData: artData, columns: 80, rows: 25)
-                        let metaImg = AnsiRenderer.render(ansiData: metaData, columns: 80, rows: 25)
-                        let cacheKey = "\(game.title)|\(collectionKey)"
-
-                        Task { @MainActor in
-                            // Replace the in-app cached preview AND live-display the newly generated AI art.
-                            let cached = CachedAnsiPreview(
-                                title: resolvedTitle,
-                                fromXML: fromXML,
-                                isAiEnhanced: true,
-                                artImage: artImg,
-                                metadataImage: metaImg,
-                                boxArtImage: boxImg,
-                                boxArtPath: boxPath
-                            )
-                            self.ansiPreviewCache[cacheKey] = cached
-                            self.previewedGame = game
-                            self.previewedGameTitle = resolvedTitle
-                            self.previewFromXML = fromXML
-                            self.previewIsAiEnhanced = true
-                            self.previewArtImage = artImg
-                            self.previewMetadataImage = metaImg
-                            self.previewBoxArtImage = boxImg
-                            self.previewBoxArtPath = boxPath
-                            self.previewLoading = false
-                            self.previewAiEnhancing = false
-                            self.previewError = nil
-
-                            let suffix = modelUsed.isEmpty ? "" : " · \(modelUsed)"
-                            self.append("    ✓ Generated AI art (\(artData.count) bytes\(suffix)) — replaced in-app preview\n")
-                        }
-                        idx += 1
-                    } else {
-                        let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(proc.terminationStatus)"
-                        let lastLine = errStr.split(separator: "\n").last.map(String.init) ?? errStr
-                        let lowErr = errStr.lowercased()
-                        let isQuotaExhausted = lowErr.contains("resource_exhausted")
-                            || lowErr.contains("code 429")
-                            || lowErr.contains("http 429")
-                            || lowErr.contains("usage limit reached")
-                            || lowErr.contains("hit its usage limit")
-                        let isThirdPartyQuota = lowErr.contains("third-party usage limit")
-                            || lowErr.contains("switch to gemini models")
-
-                        if isQuotaExhausted && isThirdPartyQuota && providerArg == "agy" && activeModelArg != "gemini-4-neon-high" {
-                            activeModelArg = "gemini-4-neon-high"
-                            Task { @MainActor in
-                                self.append("    ↻ Third-party model quota reached — switching remaining AI batch to gemini-4-neon-high and retrying \(game.title)…\n")
-                            }
-                            continue
-                        }
-
-                        failedCount += 1
-                        Task { @MainActor in
-                            self.append("    <WARNING> AI ANSI failed for \(game.title): \(lastLine) — falling back to local TheDraw art\n")
-                        }
-
-                        if isQuotaExhausted {
-                            let remaining = total - idx - 1
-                            failedCount += max(0, remaining)
-                            Task { @MainActor in
-                                self.append("  ⚠ AI quota limit reached — stopping AI batch early so the pack build starts immediately (\(remaining) remaining games will use local 90s TheDraw art; all \(generatedCount + reusedCount) generated artworks are cached for next time).\n")
-                            }
-                            break
-                        }
-                        idx += 1
-                    }
-                } catch {
-                    failedCount += 1
-                    DispatchQueue.main.sync {
-                        if self.process === proc {
-                            self.process = nil
-                        }
-                    }
-                    let errMsg = error.localizedDescription
-                    Task { @MainActor in
-                        self.append("    <WARNING> Could not launch AI ANSI for \(game.title): \(errMsg)\n")
-                    }
-                    idx += 1
+                let errMsg = error.localizedDescription
+                Task { @MainActor in
+                    self.append("  <WARNING> Could not launch AI ANSI batch worker: \(errMsg)\n")
                 }
             }
 

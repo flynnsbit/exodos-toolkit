@@ -908,6 +908,16 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 280)
                     .help("Compare README.ANS, Tab fullscreen README2.ANS, and the original eXoDOS Box Art")
+                    .onChange(of: previewTab) { _, tab in
+                        if tab == .boxArt {
+                            model.ensurePreviewBoxArtLoaded()
+                        }
+                    }
+                    .onChange(of: model.previewBoxArtPath) { _, _ in
+                        if previewTab == .boxArt {
+                            model.ensurePreviewBoxArtLoaded()
+                        }
+                    }
 
                     Button {
                         if model.previewedGameTitle == nil,

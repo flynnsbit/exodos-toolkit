@@ -15,6 +15,12 @@ struct Game: Identifiable, Hashable {
     let inTop300Pack: Bool
     let playlists: Set<String>
 
+    // Precomputed lowercase search fields & AI cache slug (avoids 7,666+ allocations per redraw)
+    let searchTitleLower: String
+    let searchDosnameLower: String
+    let searchGenresLower: [String]
+    let aiCacheSlug: String
+
     init(
         title: String,
         dosname: String,
@@ -39,6 +45,34 @@ struct Game: Identifiable, Hashable {
         self.communityRating = communityRating
         self.inTop300Pack = inTop300Pack
         self.playlists = playlists
+        self.searchTitleLower = title.lowercased()
+        self.searchDosnameLower = dosname.lowercased()
+        self.searchGenresLower = genres.map { $0.lowercased() }
+        self.aiCacheSlug = Game.computeAiCacheSlug(title: title, dosname: dosname)
+    }
+
+    /// Matches `ansi_studio._game_slug` on disk so cache checks are O(1) set lookups.
+    static func computeAiCacheSlug(title: String, dosname: String) -> String {
+        let rawBase = (dosname.isEmpty ? title : dosname)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        var slug = ""
+        slug.reserveCapacity(min(rawBase.count, 64))
+        var prevWasUnderscore = false
+        for scalar in rawBase.unicodeScalars {
+            let isAsciiAlnum = (scalar.value >= 48 && scalar.value <= 57) || (scalar.value >= 97 && scalar.value <= 122)
+            if isAsciiAlnum {
+                slug.unicodeScalars.append(scalar)
+                prevWasUnderscore = false
+            } else if !prevWasUnderscore && !slug.isEmpty {
+                slug.append("_")
+                prevWasUnderscore = true
+            }
+        }
+        while slug.hasSuffix("_") { slug.removeLast() }
+        if slug.isEmpty { slug = "game" }
+        if slug.count > 64 { slug = String(slug.prefix(64)) }
+        return slug
     }
 
     private static func splitTitleAndYear(_ title: String) -> (name: String, year: String?) {

@@ -535,6 +535,16 @@ struct AnsiPreviewSheet: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(width: 300)
+                .onAppear {
+                    if selectedTab == .boxArt {
+                        model.ensurePreviewBoxArtLoaded()
+                    }
+                }
+                .onChange(of: selectedTab) { _, tab in
+                    if tab == .boxArt {
+                        model.ensurePreviewBoxArtLoaded()
+                    }
+                }
             }
 
             ZStack {
