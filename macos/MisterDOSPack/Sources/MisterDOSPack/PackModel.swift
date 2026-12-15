@@ -312,6 +312,8 @@ final class PackModel: ObservableObject {
     @Published var includeQemm: Bool
     @Published var generateReadmeAns: Bool
     @Published var readmePreviewStyle: ReadmePreviewStyle
+    @Published var myMenuFullscreenAnsi: Bool
+    @Published var myMenuOverlayDelaySecs: Int
     @Published var aiAnsiProvider: AiAnsiProvider
     @Published var aiAnsiApiKey: String
     @Published var aiAnsiModel: String
@@ -469,6 +471,9 @@ final class PackModel: ObservableObject {
         includeQemm = (defaults.object(forKey: "includeQemm") as? Bool) ?? true
         generateReadmeAns = (defaults.object(forKey: "generateReadmeAns") as? Bool) ?? true
         readmePreviewStyle = ReadmePreviewStyle(rawValue: defaults.string(forKey: "readmePreviewStyle") ?? "") ?? .art
+        myMenuFullscreenAnsi = (defaults.object(forKey: "myMenuFullscreenAnsi") as? Bool) ?? false
+        let storedDelay = defaults.integer(forKey: "myMenuOverlayDelaySecs")
+        myMenuOverlayDelaySecs = storedDelay > 0 ? storedDelay : 1
         let agyInstalled = FileManager.default.isExecutableFile(atPath: "\(home)/.local/bin/agy")
             || FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/agy")
         let defaultProvider: AiAnsiProvider = agyInstalled ? .antigravityCLI : .off
@@ -511,6 +516,8 @@ final class PackModel: ObservableObject {
         defaults.set(includeQemm, forKey: "includeQemm")
         defaults.set(generateReadmeAns, forKey: "generateReadmeAns")
         defaults.set(readmePreviewStyle.rawValue, forKey: "readmePreviewStyle")
+        defaults.set(myMenuFullscreenAnsi, forKey: "myMenuFullscreenAnsi")
+        defaults.set(myMenuOverlayDelaySecs, forKey: "myMenuOverlayDelaySecs")
         defaults.set(aiAnsiProvider.rawValue, forKey: "aiAnsiProvider")
         defaults.set(aiAnsiApiKey, forKey: "aiAnsiApiKey")
         defaults.set(aiAnsiModel, forKey: "aiAnsiModel")
@@ -1899,6 +1906,8 @@ final class PackModel: ObservableObject {
             includeQemm: effectiveQemm,
             generateReadmeAns: generateReadmeAns,
             readmePreviewStyle: readmePreviewStyle.rawValue,
+            fullscreenAnsi: myMenuFullscreenAnsi,
+            overlayDelay: myMenuOverlayDelaySecs,
             saveBufferPercent: saveBufferPercent,
             collection: HostTools.normalizeCollectionRoot(collection),
             output: output,
@@ -2419,6 +2428,8 @@ final class PackModel: ObservableObject {
         includeQemm: Bool,
         generateReadmeAns: Bool,
         readmePreviewStyle: String,
+        fullscreenAnsi: Bool = false,
+        overlayDelay: Int = 1,
         saveBufferPercent: Int,
         collection: String,
         output: String,
@@ -2445,6 +2456,8 @@ final class PackModel: ObservableObject {
             "  include_qemm: \(includeQemm ? "true" : "false")",
             "  generate_readme_ans: \(generateReadmeAns ? "true" : "false")",
             "  readme_preview_style: \(readmePreviewStyle)",
+            "  fullscreen_ansi: \(fullscreenAnsi ? "true" : "false")",
+            "  overlay_delay: \(max(1, overlayDelay))",
             "  save_buffer_percent: \(saveBufferPercent)",
             "",
         ])

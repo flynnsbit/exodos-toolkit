@@ -773,6 +773,17 @@ struct ContentView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
+
+                                Toggle("Fullscreen 80×25 ANSI Showcase (1s auto-hiding game list)", isOn: $model.myMenuFullscreenAnsi)
+                                    .toggleStyle(.checkbox)
+                                    .disabled(model.running)
+                                    .padding(.top, 2)
+                                if model.myMenuFullscreenAnsi {
+                                    Text("Boots MyMenu directly into full 80×25 ANSI art. Type A–Z or press arrows to pop up the list; hides after \(model.myMenuOverlayDelaySecs)s. Enter or click launches the game (F4 toggles classic view).")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
 
@@ -850,6 +861,8 @@ struct ContentView: View {
             model.refreshEnvironment()
         }
         .onChange(of: model.readmePreviewStyle) { _, _ in model.save() }
+        .onChange(of: model.myMenuFullscreenAnsi) { _, _ in model.save() }
+        .onChange(of: model.myMenuOverlayDelaySecs) { _, _ in model.save() }
         .onChange(of: model.autoGenerateAiAnsiOnBuild) { _, _ in model.save() }
         .onChange(of: model.regenerateExistingAiAnsiOnBuild) { _, _ in model.save() }
         .onChange(of: model.aiAnsiProvider) { _, _ in model.save() }
@@ -2038,6 +2051,8 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: model.readmePreviewStyle) { _, _ in model.save() }
+        .onChange(of: model.myMenuFullscreenAnsi) { _, _ in model.save() }
+        .onChange(of: model.myMenuOverlayDelaySecs) { _, _ in model.save() }
 
                 Toggle("Auto-generate AI ANSI art for all selected games on build", isOn: $model.autoGenerateAiAnsiOnBuild)
                     .onChange(of: model.autoGenerateAiAnsiOnBuild) { _, _ in model.save() }
