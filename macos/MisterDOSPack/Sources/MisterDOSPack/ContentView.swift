@@ -774,12 +774,12 @@ struct ContentView: View {
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
 
-                                Toggle("Fullscreen 80×25 ANSI Showcase (1s auto-hiding game list)", isOn: $model.myMenuFullscreenAnsi)
+                                Toggle("Fullscreen 80×25 ANSI Showcase (\(String(format: "%g", model.myMenuOverlayDelaySecs))s auto-hiding game list)", isOn: $model.myMenuFullscreenAnsi)
                                     .toggleStyle(.checkbox)
                                     .disabled(model.running)
                                     .padding(.top, 2)
                                 if model.myMenuFullscreenAnsi {
-                                    Text("Boots MyMenu directly into full 80×25 ANSI art. Type A–Z or press arrows to pop up the list; hides after \(model.myMenuOverlayDelaySecs)s. Enter or click launches the game (F4 toggles classic view).")
+                                    Text("Boots MyMenu directly into full 80×25 ANSI art. Type A–Z or press arrows to pop up the list; hides after \(String(format: "%g", model.myMenuOverlayDelaySecs))s. Enter or click launches the game (F4 toggles classic view).")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
