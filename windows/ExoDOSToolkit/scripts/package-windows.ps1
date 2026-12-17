@@ -111,8 +111,12 @@ if (Test-Path $QemuDir) {
     $QemuShareDest = Join-Path $RuntimeBin "share"
     New-Item -ItemType Directory -Force -Path $QemuShareDest | Out-Null
     foreach ($pat in @("bios*.bin", "vgabios*.bin", "kvmvapic.bin", "linuxboot*.bin", "multiboot*.bin", "pvh.bin", "pxe-*.rom", "efi-e1000*.rom", "efi-virtio.rom", "sgabios.bin")) {
-        Get-ChildItem (Join-Path $QemuDir "share") -Filter $pat -ErrorAction SilentlyContinue | Copy-Item -Destination $QemuShareDest -Force
-        Get-ChildItem $QemuDir -Filter $pat -ErrorAction SilentlyContinue | Copy-Item -Destination $RuntimeBin -Force
+        foreach ($srcDir in @((Join-Path $QemuDir "share"), $QemuDir)) {
+            Get-ChildItem $srcDir -Filter $pat -ErrorAction SilentlyContinue | ForEach-Object {
+                Copy-Item $_.FullName -Destination $QemuShareDest -Force
+                Copy-Item $_.FullName -Destination $RuntimeBin -Force
+            }
+        }
     }
 } else {
     Write-Warning "QEMU directory '$QemuDir' not found — pass -QemuDir or install QEMU."
