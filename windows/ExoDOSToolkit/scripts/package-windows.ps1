@@ -1,0 +1,157 @@
+﻿<#
+.SYNOPSIS
+  Build a self-contained Windows x64 portable package for eXoDOS Toolkit
+  (zero Python/MSYS2/QEMU install required for end users).
+
+.DESCRIPTION
+  Produces dist\eXoDOS-Toolkit-<version>-win-x64\ and dist\eXoDOS-Toolkit-<version>-win-x64.zip
+  containing:
+    - ExoDOSToolkit.exe (pure native Rust GUI — zero Tauri/WebView)
+    - resources\ExoDOSConverter\
+    - resources\dosforge\src\
+    - resources\dosassets\freedos\
+    - resources\runtime\py\ (relocatable Python 3.12 + pyyaml, pillow, requests, chardet)
+    - resources\runtime\bin\ (mtools, qemu-img, qemu-system-i386 + DLLs + x86 BIOS ROMs)
+#>
+[CmdletBinding()]
+param(
+    [string]$Version = "0.1.0",
+    [string]$ConverterDir = "$HOME\Projects\ExoDOSConverter",
+    [string]$DosforgeDir = "$HOME\Projects\dosforge",
+    [string]$QemuDir = "C:\Program Files\qemu",
+    [string]$MtoolsDir = ""
+)
+
+$ErrorActionPreference = "Stop"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Set-Location $Root
+
+$DistDir = Join-Path $Root "dist"
+$StageDir = Join-Path $DistDir "eXoDOS-Toolkit-$Version-win-x64"
+$ResDir = Join-Path $StageDir "resources"
+$RuntimeBin = Join-Path $ResDir "runtime\bin"
+$RuntimePy = Join-Path $ResDir "runtime\py"
+$ZipPath = Join-Path $DistDir "eXoDOS-Toolkit-$Version-win-x64.zip"
+
+Write-Host "==> Building native Rust ExoDOSToolkit.exe (x86_64 release)..."
+cargo build --release
+
+if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
+New-Item -ItemType Directory -Force -Path $RuntimeBin, $RuntimePy | Out-Null
+
+Copy-Item (Join-Path $Root "target\release\ExoDOSToolkit.exe") (Join-Path $StageDir "ExoDOSToolkit.exe")
+
+Write-Host "==> Bundling ExoDOSConverter, dosforge, and FreeDOS..."
+$ConvDest = Join-Path $ResDir "ExoDOSConverter"
+$DosforgeDest = Join-Path $ResDir "dosforge\src"
+New-Item -ItemType Directory -Force -Path $ConvDest, $DosforgeDest | Out-Null
+
+robocopy $ConverterDir $ConvDest /MIR /XD .git .venv __pycache__ .pytest_cache out .grok /XF *.pyc | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy ExoDOSConverter failed ($LASTEXITCODE)" }
+
+robocopy (Join-Path $DosforgeDir "src") $DosforgeDest /MIR /XD __pycache__ /XF *.pyc | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy dosforge failed ($LASTEXITCODE)" }
+
+$FreedosSrc = Join-Path $DosforgeDir "dosassets\freedos"
+if (Test-Path $FreedosSrc) {
+    $FreedosDest = Join-Path $ResDir "dosassets\freedos"
+    New-Item -ItemType Directory -Force -Path $FreedosDest | Out-Null
+    robocopy $FreedosSrc $FreedosDest /MIR | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy freedos failed ($LASTEXITCODE)" }
+}
+
+Write-Host "==> Bundling relocatable Python 3.12 runtime via uv..."
+$Uv = Get-Command uv -ErrorAction SilentlyContinue
+if (-not $Uv) {
+    irm https://astral.sh/uv/install.ps1 | iex
+    $env:PATH = "$HOME\.local\bin;$HOME\.cargo\bin;$env:PATH"
+}
+$PyExe = (uv python find 3.12 2>$null)
+if (-not $PyExe) {
+    uv python install 3.12
+    $PyExe = (uv python find 3.12)
+}
+$PySrcRoot = Split-Path -Parent $PyExe
+robocopy $PySrcRoot $RuntimePy /MIR /XD __pycache__ test idlelib tkinter turtledemo ensurepip /XF *.pyc *.pyo | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy Python runtime failed ($LASTEXITCODE)" }
+
+$BundledPy = Join-Path $RuntimePy "python.exe"
+uv pip install --python $BundledPy "pyyaml>=6" "pillow>=10" "requests>=2.28" "chardet>=5"
+
+Write-Host "==> Bundling Windows mtools..."
+if (-not $MtoolsDir) {
+    foreach ($cand in @("C:\msys64\ucrt64\bin", "C:\msys64\mingw64\bin", "C:\tools\mtools")) {
+        if (Test-Path (Join-Path $cand "mcopy.exe")) {
+            $MtoolsDir = $cand
+            break
+        }
+    }
+}
+if ($MtoolsDir -and (Test-Path $MtoolsDir)) {
+    foreach ($tool in @("mtools.exe", "mcopy.exe", "mformat.exe", "mmd.exe", "mattrib.exe", "mdir.exe", "mtype.exe", "mdel.exe", "mdeltree.exe", "mren.exe")) {
+        $src = Join-Path $MtoolsDir $tool
+        if (Test-Path $src) { Copy-Item $src $RuntimeBin -Force }
+    }
+    Get-ChildItem $MtoolsDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.Name -match "^(libgcc|libwinpthread|libiconv|libintl|libstdc|msys-2\.0)") {
+            Copy-Item $_.FullName $RuntimeBin -Force
+        }
+    }
+} else {
+    Write-Warning "mtools not found automatically — pass -MtoolsDir or install via MSYS2."
+}
+
+Write-Host "==> Bundling Windows QEMU (qemu-img + qemu-system-i386 + x86 BIOS ROMs)..."
+if (Test-Path $QemuDir) {
+    foreach ($f in @("qemu-img.exe", "qemu-system-i386.exe")) {
+        $src = Join-Path $QemuDir $f
+        if (Test-Path $src) { Copy-Item $src $RuntimeBin -Force }
+    }
+    Get-ChildItem $QemuDir -Filter "*.dll" | Copy-Item -Destination $RuntimeBin -Force
+    $QemuShareDest = Join-Path $RuntimeBin "share"
+    New-Item -ItemType Directory -Force -Path $QemuShareDest | Out-Null
+    foreach ($pat in @("bios*.bin", "vgabios*.bin", "kvmvapic.bin", "linuxboot*.bin", "multiboot*.bin", "pvh.bin", "pxe-*.rom", "efi-e1000*.rom", "efi-virtio.rom", "sgabios.bin")) {
+        Get-ChildItem (Join-Path $QemuDir "share") -Filter $pat -ErrorAction SilentlyContinue | Copy-Item -Destination $QemuShareDest -Force
+        Get-ChildItem $QemuDir -Filter $pat -ErrorAction SilentlyContinue | Copy-Item -Destination $RuntimeBin -Force
+    }
+} else {
+    Write-Warning "QEMU directory '$QemuDir' not found — pass -QemuDir or install QEMU."
+}
+
+# Create dosforge.cmd wrapper
+@"
+@echo off
+setlocal
+set "HERE=%~dp0"
+set "PY=%HERE%..\py\python.exe"
+set "SRC=%HERE%..\..\dosforge\src"
+set "PYTHONPATH=%SRC%;%PYTHONPATH%"
+"%PY%" -m dosforge %*
+"@ | Set-Content -Encoding ASCII (Join-Path $RuntimeBin "dosforge.cmd")
+
+# Create Read Me.txt
+@"
+eXoDOS Toolkit for Windows (x64)
+================================
+
+1. Extract this folder anywhere (e.g., C:\Tools\eXoDOS-Toolkit\).
+2. Double-click ExoDOSToolkit.exe — Python 3.12, mtools, QEMU, ExoDOSConverter,
+   dosforge, MyMenu, and FreeDOS are all bundled (no installer or admin needed).
+3. Follow the Setup Wizard to point at your eXoDOS v6 folder and pick your
+   target hardware (MiSTer FPGA AO486/PCXT or Retro PC with PicoGUS / PicoMEM /
+   PicoIDE / ZuluIDE) and DOS base (FreeDOS built-in, MS-DOS 7.1, or MS-DOS 6.22).
+4. Pick games, preview 1990s ANSI art & Box Art, and click Build Pack.
+"@ | Set-Content -Encoding UTF8 (Join-Path $StageDir "Read Me.txt")
+
+Write-Host "==> Verifying bundled Python + Converter + dosforge..."
+$env:PYTHONDONTWRITEBYTECODE = "1"
+$env:PYTHONPATH = "$ConvDest;$DosforgeDest"
+& $BundledPy -c "import yaml, PIL, requests, chardet, packcli.build, dosforge; print('Bundled Windows Python OK')"
+
+Write-Host "==> Creating portable ZIP: $ZipPath"
+if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -CompressionLevel Optimal
+
+Write-Host ""
+Write-Host "=== Windows Release Ready ==="
+Get-Item $ZipPath | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB, 1)}}

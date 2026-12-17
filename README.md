@@ -25,15 +25,23 @@ Turn your [eXoDOS v6](https://www.retro-exo.com) collection (7,600+ MS-DOS games
 | Component | Purpose |
 | :--- | :--- |
 | **[macos/ExoDOSToolkit](./macos/ExoDOSToolkit)** | Native SwiftUI macOS app (**eXoDOS Toolkit.app**) + self-contained DMG packager (`scripts/package-dmg.sh`). |
+| **[windows/ExoDOSToolkit](./windows/ExoDOSToolkit)** | Pure native Rust (`eframe`/`egui`, zero Tauri/WebView) Windows app styled to match the macOS app + self-contained ZIP packager (`scripts/package-windows.ps1`) + automated GitHub Actions Windows build. |
 | **[ExoDOSConverter](https://github.com/flynnsbit/ExoDOSConverter)** | Core conversion engine (`packcli`), DOS BAT/CD/floppy/audio rewriter for MiSTer & retro PC hardware, `ansi_studio.py` (66 TheDraw `.TDF` fonts + box-art logo matching + AI ANSI mastering), and catalog metadata generator. |
-| **[dosforge](https://github.com/flynnsbit/dosforge)** | Cross-platform VHD builder supporting MS-DOS 7.1 (FAT32), FreeDOS, and MS-DOS 6.22 (FAT16). |
+| **[dosforge](https://github.com/flynnsbit/dosforge)** | Cross-platform VHD builder supporting MS-DOS 7.1 (FAT32), FreeDOS, and MS-DOS 6.22 (FAT16) on Windows, macOS, and Linux. |
 | **[baseline/packlists](./baseline/packlists)** | Curated `Top300Games-v6.lst` packlist and automated validation baselines. |
 
-## Building the macOS App from Source
+## Building from Source
 
+### macOS (SwiftUI)
 ```bash
 cd macos/ExoDOSToolkit
 ./scripts/package-dmg.sh
 ```
-
 Produces a self-contained drag-to-Applications `.dmg` under `macos/ExoDOSToolkit/dist/`.
+
+### Windows (Pure Native Rust — Zero Tauri/WebView)
+```powershell
+cd windows\ExoDOSToolkit
+.\scripts\package-windows.ps1
+```
+Produces a self-contained portable `eXoDOS-Toolkit-0.1.0-win-x64.zip` (bundling `ExoDOSToolkit.exe`, Python 3.12, `mtools`, `qemu`, `ExoDOSConverter`, `dosforge`, and FreeDOS) under `windows\ExoDOSToolkit\dist\`. A ready-to-enable GitHub Actions `windows-latest` workflow template is included at `windows/ExoDOSToolkit/scripts/github-workflow-build-windows.yml`.
