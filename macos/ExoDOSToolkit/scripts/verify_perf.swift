@@ -1,7 +1,7 @@
 #!/usr/bin/env swift
 import Foundation
 
-// Verification & Benchmark harness for MisterDOSPack Swift optimizations:
+// Verification & Benchmark harness for eXoDOS Toolkit Swift optimizations:
 //   1. Precomputed search fields & memoized filtering across all 7,666 real eXoDOS games
 //   2. In-memory AI ANSI slug set vs per-redraw FileManager.fileExists (300 games x 100 redraws)
 //   3. Slug parity with Python ansi_studio._game_slug

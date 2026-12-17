@@ -1,5 +1,7 @@
 .build/
 .swiftpm/
+eXoDOS Toolkit.app/
+ExoDOSToolkit.app/
 MisterDOSPack.app/
 dist/
 .DS_Store

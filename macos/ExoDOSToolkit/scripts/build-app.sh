@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build a double-clickable MiSTer DOS Pack.app and copy it to ~/Applications.
+# Build a double-clickable eXoDOS Toolkit.app and copy it to ~/Applications.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release
-APP="MisterDOSPack.app"
+APP="eXoDOS Toolkit.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp ".build/release/MisterDOSPack" "$APP/Contents/MacOS/MisterDOSPack"
+cp ".build/release/ExoDOSToolkit" "$APP/Contents/MacOS/ExoDOSToolkit"
 cp "scripts/Info.plist" "$APP/Contents/Info.plist"
 cp "scripts/install-runtime.sh" "$APP/Contents/Resources/install-runtime.sh"
 chmod +x "$APP/Contents/Resources/install-runtime.sh"
@@ -27,6 +27,6 @@ if [[ -d "$HOME/Projects/dosforge/dosassets/freedos" ]]; then
 fi
 codesign --force --sign - "$APP"
 mkdir -p "$HOME/Applications"
-rm -rf "$HOME/Applications/MisterDOSPack.app"
-cp -R "$APP" "$HOME/Applications/MisterDOSPack.app"
-echo "Built $HOME/Applications/MisterDOSPack.app"
+rm -rf "$HOME/Applications/eXoDOS Toolkit.app"
+cp -R "$APP" "$HOME/Applications/eXoDOS Toolkit.app"
+echo "Built $HOME/Applications/eXoDOS Toolkit.app"

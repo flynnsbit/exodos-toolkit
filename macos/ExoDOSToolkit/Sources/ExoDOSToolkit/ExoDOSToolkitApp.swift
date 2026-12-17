@@ -2,12 +2,12 @@ import AppKit
 import SwiftUI
 
 @main
-struct MisterDOSPackApp: App {
+struct ExoDOSToolkitApp: App {
     @StateObject private var model = PackModel()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("MiSTer DOS Pack", id: "main") {
+        WindowGroup("eXoDOS Toolkit", id: "main") {
             ContentView(model: model)
                 .onAppear {
                     appDelegate.model = model

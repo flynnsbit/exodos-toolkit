@@ -428,8 +428,46 @@ final class PackModel: ObservableObject {
         let defaults = UserDefaults.standard
         let home = HostTools.home
 
+        // One-time seamless migration of settings from legacy bundle ID (com.flynnsbit.MisterDOSPack)
+        if !defaults.bool(forKey: "migratedFromMisterDOSPack"),
+           defaults.string(forKey: "collection") == nil,
+           defaults.object(forKey: "hasCompletedWizard") == nil,
+           let legacy = UserDefaults(suiteName: "com.flynnsbit.MisterDOSPack") {
+            let legacyKeys = [
+                "converter", "collection", "dosassets", "output",
+                "targetCore", "dosBase", "audioMode", "singleGameLaunchMode",
+                "saveBufferPercent", "includeQemm", "generateReadmeAns", "readmePreviewStyle",
+                "myMenuFullscreenAnsi", "myMenuOverlayDelay",
+                "aiAnsiProvider", "aiAnsiApiKey", "aiGeminiFreeTierOnly",
+                "aiAnsiLayout", "aiAnsiTitleStyle", "aiAnsiModel", "aiAnsiEndpoint",
+                "autoGenerateAiAnsiOnBuild", "regenerateExistingAiAnsiOnBuild", "hasCompletedWizard",
+            ]
+            for key in legacyKeys {
+                if let val = legacy.object(forKey: key) {
+                    // Never carry over an old bundled MisterDOSPack.app converter path
+                    if key == "converter", let path = val as? String,
+                       path.contains("MisterDOSPack.app/") || path.contains("MiSTer DOS Pack.app/") {
+                        continue
+                    }
+                    defaults.set(val, forKey: key)
+                }
+            }
+            defaults.set(true, forKey: "migratedFromMisterDOSPack")
+        }
+
+        // Preserve existing AI ANSI art cache when upgrading from MisterDOSPack -> eXoDOS Toolkit
+        let newCacheDir = "\(home)/Library/Application Support/eXoDOS Toolkit/ai_ansi_cache"
+        let legacyCacheDir = "\(home)/Library/Application Support/MisterDOSPack/ai_ansi_cache"
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: newCacheDir), fm.fileExists(atPath: legacyCacheDir) {
+            try? fm.createDirectory(atPath: "\(home)/Library/Application Support/eXoDOS Toolkit", withIntermediateDirectories: true)
+            try? fm.copyItem(atPath: legacyCacheDir, toPath: newCacheDir)
+        }
+
         let storedConverter = defaults.string(forKey: "converter") ?? ""
         if !storedConverter.isEmpty,
+           !storedConverter.contains("MisterDOSPack.app/"),
+           !storedConverter.contains("MiSTer DOS Pack.app/"),
            FileManager.default.fileExists(atPath: "\(storedConverter)/packcli/__main__.py") {
             converter = storedConverter
         } else {
@@ -473,7 +511,7 @@ final class PackModel: ObservableObject {
         readmePreviewStyle = ReadmePreviewStyle(rawValue: defaults.string(forKey: "readmePreviewStyle") ?? "") ?? .art
         myMenuFullscreenAnsi = (defaults.object(forKey: "myMenuFullscreenAnsi") as? Bool) ?? false
         let storedDelay = defaults.object(forKey: "myMenuOverlayDelay") as? Double
-        myMenuOverlayDelaySecs = (storedDelay != nil && storedDelay! >= 0.5) ? storedDelay! : 1.5
+        myMenuOverlayDelaySecs = (storedDelay != nil && storedDelay! >= 0.5) ? storedDelay! : 2.0
         let agyInstalled = FileManager.default.isExecutableFile(atPath: "\(home)/.local/bin/agy")
             || FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/agy")
         let defaultProvider: AiAnsiProvider = agyInstalled ? .antigravityCLI : .off
@@ -1558,10 +1596,11 @@ final class PackModel: ObservableObject {
     }
 
     var aiAnsiCacheDirectory: String {
-        let envDir = ProcessInfo.processInfo.environment["MISTER_AI_ANSI_CACHE"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let envDir = (ProcessInfo.processInfo.environment["EXODOS_AI_ANSI_CACHE"]
+            ?? ProcessInfo.processInfo.environment["MISTER_AI_ANSI_CACHE"] ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return envDir.isEmpty
-            ? "\(HostTools.home)/Library/Application Support/MisterDOSPack/ai_ansi_cache"
+            ? "\(HostTools.home)/Library/Application Support/eXoDOS Toolkit/ai_ansi_cache"
             : envDir
     }
 
@@ -2369,7 +2408,7 @@ final class PackModel: ObservableObject {
     }
 
     var lastBuildLogURL: URL {
-        URL(fileURLWithPath: "\(HostTools.home)/Library/Logs/MisterDOSPack/last-build.log")
+        URL(fileURLWithPath: "\(HostTools.home)/Library/Logs/eXoDOS Toolkit/last-build.log")
     }
 
     func openLogFile() {
@@ -2429,14 +2468,14 @@ final class PackModel: ObservableObject {
         generateReadmeAns: Bool,
         readmePreviewStyle: String,
         fullscreenAnsi: Bool = false,
-        overlayDelay: Double = 1.5,
+        overlayDelay: Double = 2.0,
         saveBufferPercent: Int,
         collection: String,
         output: String,
         dosassets: String
     ) -> String {
         var lines = [
-            "# MiSTer DOS Pack recipe.",
+            "# eXoDOS Toolkit recipe.",
             "name: \(yamlQuote(name))",
             "collection: \(yamlQuote(collection))",
             "output: \(yamlQuote(output))",

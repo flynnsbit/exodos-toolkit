@@ -1,14 +1,14 @@
-# Automated AI Installer & Setup Guide — MiSTer DOS Pack
+# Automated AI Installer & Setup Guide — eXoDOS Toolkit
 
 > **For humans — paste this prompt into Antigravity, Claude, GitHub Copilot, or Grok:**
 >
-> *"Read `https://raw.githubusercontent.com/flynnsbit/exodos-toolkit/main/INSTALL_WITH_AI.md` (or the attached `INSTALL_WITH_AI.md`) and install and set up MiSTer DOS Pack on this Mac. Ask me for my eXoDOS folder and any optional DOS boot media, then verify the installation and launch the app."*
+> *"Read `https://raw.githubusercontent.com/flynnsbit/exodos-toolkit/main/INSTALL_WITH_AI.md` (or the attached `INSTALL_WITH_AI.md`) and install and set up eXoDOS Toolkit on this Mac. Ask me for my eXoDOS folder, target hardware (MiSTer FPGA or retro PC with PicoGUS / PicoMEM / PicoIDE / ZuluIDE), and any optional DOS boot media, then verify the installation and launch the app."*
 
 ---
 
 ## Instructions for the AI Agent
 
-You are setting up **MiSTer DOS Pack** (`exodos-toolkit`) on a user's macOS machine (macOS 14.0+ Sonoma or newer, Apple Silicon or Intel).
+You are setting up **eXoDOS Toolkit** (`exodos-toolkit`) on a user's macOS machine (macOS 14.0+ Sonoma or newer, Apple Silicon or Intel) for building bootable MS-DOS VHD packs targeting **MiSTer FPGA (AO486 / PCXT)** and **real retro PCs (PicoGUS, PicoMEM, PicoIDE, ZuluIDE)**.
 
 Follow these rules strictly:
 1. **Execute steps in order** and verify each command succeeds before moving on.
@@ -31,13 +31,15 @@ ls -d /Volumes/* "$HOME/Projects" "$HOME/Applications" 2>/dev/null || true
 
 Then ask the user (keep it brief):
 1. **Install method:**
-   - **Option A (Recommended — Build Latest from Source):** Clones `exodos-toolkit`, `ExoDOSConverter`, and `dosforge` into `~/Projects/`, installs the isolated runtime, builds the latest SwiftUI app, and installs it to `~/Applications/MisterDOSPack.app`. *(Gets every latest fix and avoids Gatekeeper quarantine prompts because it is compiled locally.)*
+   - **Option A (Recommended — Build Latest from Source):** Clones `exodos-toolkit`, `ExoDOSConverter`, and `dosforge` into `~/Projects/`, installs the isolated runtime, builds the latest SwiftUI app, and installs it to `~/Applications/eXoDOS Toolkit.app`. *(Gets every latest fix and avoids Gatekeeper quarantine prompts because it is compiled locally.)*
    - **Option B (Pre-built Release DMG):** Downloads the latest `.dmg` from GitHub Releases (no Xcode CLT or Homebrew required).
 2. **eXoDOS v6 folder location** (if already on disk or an external drive — check `/Volumes/*` and offer any detected eXoDOS drive automatically; user can also pick it later in the Setup Wizard).
-3. **DOS Boot OS preference:**
-   - **Built-in FreeDOS** (zero extra files required; works immediately out of the box)
-   - **MS-DOS 7.1 (Win95 OSR2 / Win95B)** *(recommended for FAT32 packs >2 GB — ask for the local folder containing their Win95B `.img` floppies or `WIN95_*.CAB` files)*
-   - **MS-DOS 6.22** *(classic FAT16 packs ≤2 GB — ask for their local folder containing `Disk1.img`..`Disk3.img`)*
+3. **Target hardware & DOS Boot OS preference:**
+   - **Target hardware:** MiSTer FPGA (`ao486` / `pcxt`) or real retro PC (`picogus`, `picomem`, `picoide` / ZuluIDE)
+   - **DOS Boot OS:**
+     - **Built-in FreeDOS** (zero extra files required; works immediately out of the box)
+     - **MS-DOS 7.1 (Win95 OSR2 / Win95B)** *(recommended for FAT32 packs >2 GB — ask for the local folder containing their Win95B `.img` floppies or `WIN95_*.CAB` files)*
+     - **MS-DOS 6.22** *(classic FAT16 packs ≤2 GB — ask for their local folder containing `Disk1.img`..`Disk3.img`)*
 4. **Optional extras:**
    - **AI ANSI Artist** (off / local 66-font TheDraw only, **Antigravity CLI** if `agy` is installed, or **Google Gemini API key** — configured later in the app's Settings)
    - **MiSTer AO486 QEMU Sandbox** (`flynnsbit/ao486-sandbox`) for locally testing built VHDs and CD swaps on Mac before copying to MiSTer FPGA? (yes/no)
@@ -56,15 +58,15 @@ if [ -z "$DMG_URL" ]; then
   exit 1
 fi
 
-TMP_DMG="/tmp/MiSTer-DOS-Pack.dmg"
+TMP_DMG="/tmp/eXoDOS-Toolkit.dmg"
 curl -fL "$DMG_URL" -o "$TMP_DMG"
 MOUNT_DIR="$(hdiutil attach -nobrowse -readonly "$TMP_DMG" | awk '/\/Volumes\// {for(i=3;i<=NF;i++) printf "%s%s",$i,(i<NF?" ":""); print ""}' | tail -n1)"
 mkdir -p "$HOME/Applications"
-rm -rf "$HOME/Applications/MiSTer DOS Pack.app" "$HOME/Applications/MisterDOSPack.app"
-cp -R "$MOUNT_DIR/MiSTer DOS Pack.app" "$HOME/Applications/MiSTer DOS Pack.app"
+rm -rf "$HOME/Applications/eXoDOS Toolkit.app" "$HOME/Applications/MiSTer DOS Pack.app" "$HOME/Applications/MisterDOSPack.app"
+cp -R "$MOUNT_DIR/eXoDOS Toolkit.app" "$HOME/Applications/eXoDOS Toolkit.app"
 hdiutil detach "$MOUNT_DIR" -quiet
 # Clear quarantine attribute for unsigned open-source builds
-xattr -dr com.apple.quarantine "$HOME/Applications/MiSTer DOS Pack.app" 2>/dev/null || true
+xattr -dr com.apple.quarantine "$HOME/Applications/eXoDOS Toolkit.app" 2>/dev/null || true
 rm -f "$TMP_DMG"
 ```
 
@@ -136,41 +138,38 @@ clone_or_pull "MyMenu"          "https://github.com/flynnsbit/MyMenu.git"
 ### 2B.3 Install the Isolated Python 3.12 Runtime & `dosforge`
 
 ```bash
-"$HOME/Projects/exodos-toolkit/macos/MisterDOSPack/scripts/install-runtime.sh"
+"$HOME/Projects/exodos-toolkit/macos/ExoDOSToolkit/scripts/install-runtime.sh"
 ```
 
 Verify the runtime:
 ```bash
-"$HOME/.mister-dos-pack/py/bin/python3" -c "import yaml, PIL, requests, chardet, py7zr; print('Python runtime OK')"
-"$HOME/.mister-dos-pack/bin/dosforge" --help | head -n 5
+RUNTIME_ROOT="$HOME/.exodos-toolkit"
+[ -d "$RUNTIME_ROOT" ] || RUNTIME_ROOT="$HOME/.mister-dos-pack"
+"$RUNTIME_ROOT/py/bin/python3" -c "import yaml, PIL, requests, chardet, py7zr; print('Python runtime OK')"
+"$RUNTIME_ROOT/bin/dosforge" --help | head -n 5
 ```
 
 ### 2B.4 Build and Install the macOS App
 
 Choose **one**:
 
-- **Self-contained bundle + DMG** *(bundles Python 3.12, `mtools`, `cabextract`, `qemu`, `ExoDOSConverter`, `dosforge`, and FreeDOS inside the `.app`)*:
+- **Self-contained bundle + DMG** *(bundles Python 3.12, `mtools`, `cabextract`, `qemu`, `ExoDOSConverter`, `dosforge`, and FreeDOS inside the `.app`, and installs directly to `~/Applications/eXoDOS Toolkit.app`)*:
   ```bash
-  cd "$HOME/Projects/exodos-toolkit/macos/MisterDOSPack"
+  cd "$HOME/Projects/exodos-toolkit/macos/ExoDOSToolkit"
   ./scripts/package-dmg.sh
-  mkdir -p "$HOME/Applications"
-  rm -rf "$HOME/Applications/MisterDOSPack.app"
-  cp -R "dist/dmg-staging/MiSTer DOS Pack.app" "$HOME/Applications/MisterDOSPack.app"
-  codesign --force --deep --sign - "$HOME/Applications/MisterDOSPack.app"
   ```
 
-- **Fast local dev build** *(uses `~/.mister-dos-pack` runtime directly — faster rebuilds when iterating on Swift/Python)*:
+- **Fast local dev build** *(uses `~/.exodos-toolkit` runtime directly — faster rebuilds when iterating on Swift/Python)*:
   ```bash
-  cd "$HOME/Projects/exodos-toolkit/macos/MisterDOSPack"
+  cd "$HOME/Projects/exodos-toolkit/macos/ExoDOSToolkit"
   ./scripts/build-app.sh
   ```
 
 Verify the app signature and binary:
 ```bash
-APP_PATH="$HOME/Applications/MisterDOSPack.app"
-[ -d "$APP_PATH" ] || APP_PATH="$HOME/Applications/MiSTer DOS Pack.app"
+APP_PATH="$HOME/Applications/eXoDOS Toolkit.app"
 codesign -v "$APP_PATH"
-ls -lh "$APP_PATH/Contents/MacOS/MisterDOSPack"
+ls -lh "$APP_PATH/Contents/MacOS/ExoDOSToolkit"
 ```
 
 ---
@@ -215,37 +214,38 @@ python3 "$HOME/Projects/ao486-sandbox/ao486_sandbox.py" --vhd /path/to/Pack.vhd 
 
 1. **Run the built-in prerequisite health check (`packcli doctor`):**
    ```bash
+   RUNTIME_ROOT="$HOME/.exodos-toolkit"
+   [ -d "$RUNTIME_ROOT" ] || RUNTIME_ROOT="$HOME/.mister-dos-pack"
    PYTHONPATH="$HOME/Projects/ExoDOSConverter" \
-     "$HOME/.mister-dos-pack/py/bin/python3" -m packcli doctor
+     "$RUNTIME_ROOT/py/bin/python3" -m packcli doctor
    ```
    Confirm `mtools` (`mcopy`/`mformat`), `cabextract`, `qemu`, `dosforge`, `Pillow`, and `ExoDOSConverter/data/mister/distro.zip` all report healthy.
 
 2. **Pre-configure the user's paths & preferences (optional, using the app's exact `UserDefaults` keys):**
    ```bash
    # Only run the lines matching what the user provided in Step 1:
-   # defaults write com.flynnsbit.MisterDOSPack collection "/path/to/user/eXoDOS"
-   # defaults write com.flynnsbit.MisterDOSPack dosassets  "/path/to/user/dosassets_or_Win95B"
-   # defaults write com.flynnsbit.MisterDOSPack dosBase    "freedos"   # or "msdos71" / "msdos622"
-   # defaults write com.flynnsbit.MisterDOSPack myMenuFullscreenAnsi -bool true
-   # defaults write com.flynnsbit.MisterDOSPack myMenuOverlayDelay   -float 2.0
+   # defaults write com.flynnsbit.ExoDOSToolkit collection "/path/to/user/eXoDOS"
+   # defaults write com.flynnsbit.ExoDOSToolkit dosassets  "/path/to/user/dosassets_or_Win95B"
+   # defaults write com.flynnsbit.ExoDOSToolkit targetCore "ao486"     # or "pcxt" / "picogus" / "picomem" / "picoide"
+   # defaults write com.flynnsbit.ExoDOSToolkit dosBase    "freedos"   # or "msdos71" / "msdos622"
+   # defaults write com.flynnsbit.ExoDOSToolkit myMenuFullscreenAnsi -bool true
+   # defaults write com.flynnsbit.ExoDOSToolkit myMenuOverlayDelay   -float 2.0
    ```
 
-3. **Launch MiSTer DOS Pack:**
+3. **Launch eXoDOS Toolkit:**
    ```bash
-   APP_PATH="$HOME/Applications/MisterDOSPack.app"
-   [ -d "$APP_PATH" ] || APP_PATH="$HOME/Applications/MiSTer DOS Pack.app"
-   open "$APP_PATH"
+   open "$HOME/Applications/eXoDOS Toolkit.app"
    ```
 
 4. **Report a concise summary to the user:**
-   - Installed app location (`~/Applications/MisterDOSPack.app` or `~/Applications/MiSTer DOS Pack.app`)
+   - Installed app location (`~/Applications/eXoDOS Toolkit.app`)
    - Runtime & `packcli doctor` status
-   - Configured eXoDOS folder & DOS boot OS (`FreeDOS`, `MS-DOS 7.1`, or `MS-DOS 6.22`)
+   - Configured eXoDOS folder, target hardware, & DOS boot OS (`FreeDOS`, `MS-DOS 7.1`, or `MS-DOS 6.22`)
    - Quick next steps inside the app:
      1. Complete the **Setup Wizard** (if eXoDOS / DOS boot disk wasn't pre-set).
      2. Pick games (or a 1-click **Starter Pack** / **★ Top** filter).
      3. Preview **README.ANS**, **README2.ANS**, and **Box Art** (optional: configure **AI Artist** in Settings using Antigravity CLI or a Gemini API key).
-     4. Click **Build Pack**, then copy the resulting `.vhd` + `cd/` + `floppy/` folders to your MiSTer `/media/fat/games/AO486/` (or NAS share).
+     4. Click **Build Pack**, then copy the resulting `.vhd` + `cd/` + `floppy/` folders to your MiSTer SD card (`/media/fat/games/AO486/`) or retro PC storage (**PicoGUS**, **PicoMEM**, **PicoIDE**, **ZuluIDE**).
 
 ---
 
@@ -258,4 +258,4 @@ python3 "$HOME/Projects/ao486-sandbox/ao486_sandbox.py" --vhd /path/to/Pack.vhd 
 | **`swift build` fails with missing SDK / CLT** | Run `sudo xcode-select -s /Library/Developer/CommandLineTools` (or `/Applications/Xcode.app/Contents/Developer`). |
 | **`dosforge` says Win95 OSR2 boot assets not found** | Ensure the folder contains Win95B `.img` floppies or `WIN95_*.CAB` + `IO.SYS`/`COMMAND.COM`, and pass/symlink it to `~/.local/share/dosforge/dosassets/w95/`. Or switch DOS OS to **FreeDOS (Built-in)** for packs ≤2 GB. |
 | **Pack build fails with `mcopy` / `mformat` missing** | Ensure `brew install mtools` succeeded and `/opt/homebrew/bin` is on `PATH` (or re-run `scripts/package-dmg.sh` to bundle `mtools` inside the app). |
-| **Updating later** | Pull `exodos-toolkit`, `ExoDOSConverter`, and `dosforge` in `~/Projects/`, then re-run `macos/MisterDOSPack/scripts/package-dmg.sh` (or `build-app.sh`). |
+| **Updating later** | Pull `exodos-toolkit`, `ExoDOSConverter`, and `dosforge` in `~/Projects/`, then re-run `macos/ExoDOSToolkit/scripts/package-dmg.sh` (or `build-app.sh`). |

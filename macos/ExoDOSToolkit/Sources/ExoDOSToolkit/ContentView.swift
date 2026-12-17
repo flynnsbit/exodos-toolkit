@@ -1300,7 +1300,7 @@ struct ContentView: View {
                         Button {
                             pickMisterCopyDestination(packDir: packDir)
                         } label: {
-                            Label(model.isCopyingToMister ? "Copying…" : "Copy to MiSTer…", systemImage: "sdcard.fill")
+                            Label(model.isCopyingToMister ? "Copying…" : "Copy to SD / Device…", systemImage: "sdcard.fill")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -1500,7 +1500,7 @@ struct ContentView: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Copy Pack Here"
-        panel.message = "Select your MiSTer SD card or network share folder (e.g., games/AO486)."
+        panel.message = "Select your target SD card, USB drive, or network share (e.g., MiSTer games/AO486, PicoMEM, PicoIDE, or ZuluIDE)."
         if let first = model.detectedMisterDestinations.first {
             panel.directoryURL = URL(fileURLWithPath: first)
         }
@@ -1550,7 +1550,7 @@ struct ContentView: View {
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
             panel.prompt = "Choose Output Folder"
-            panel.message = "Select where finished MiSTer DOS packs will be saved."
+            panel.message = "Select where finished DOS packs will be saved."
             if !model.output.isEmpty {
                 panel.directoryURL = URL(fileURLWithPath: model.output)
             }
@@ -1941,7 +1941,7 @@ private struct ToolSetupSheet: View {
                     .font(.title3.weight(.semibold))
             }
 
-            Text("To build bootable MS-DOS 7.1 hard disk images for MiSTer, MiSTer DOS Pack needs to download free open-source disk tools (about 250 MB).")
+            Text("To build bootable MS-DOS 7.1 hard disk images for MiSTer FPGA and retro PCs (PicoGUS, PicoMEM, PicoIDE, ZuluIDE), eXoDOS Toolkit needs to download free open-source disk tools (about 250 MB).")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -1952,7 +1952,7 @@ private struct ToolSetupSheet: View {
 
             DisclosureGroup("What gets installed?", isExpanded: $showDetails) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("• Python 3.12 runtime in ~/.mister-dos-pack")
+                    Text("• Python 3.12 runtime in ~/.exodos-toolkit")
                     Text("• Homebrew (if needed) in /opt/homebrew")
                     Text("• qemu, mtools, and cabextract for building DOS 7.1 VHD images")
                 }

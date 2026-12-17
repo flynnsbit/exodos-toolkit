@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a self-contained MiSTer DOS Pack.app (zero Homebrew, zero admin password)
+# Build a self-contained eXoDOS Toolkit.app (zero Homebrew, zero admin password)
 # and package it into a drag-to-Applications macOS .dmg under dist/.
 #
 # Optional environment variables:
@@ -14,11 +14,11 @@ ARCH="$(uname -m)"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' scripts/Info.plist)"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 
-APP_NAME="MiSTer DOS Pack.app"
+APP_NAME="eXoDOS Toolkit.app"
 DIST_DIR="$ROOT/dist"
 STAGING_DIR="$DIST_DIR/dmg-staging"
 APP="$STAGING_DIR/$APP_NAME"
-DMG_PATH="$DIST_DIR/MiSTer-DOS-Pack-${VERSION}-${ARCH}.dmg"
+DMG_PATH="$DIST_DIR/eXoDOS-Toolkit-${VERSION}-${ARCH}.dmg"
 
 echo "==> Building Swift release binary (${ARCH})..."
 swift build -c release
@@ -26,7 +26,7 @@ swift build -c release
 rm -rf "$STAGING_DIR"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/runtime/bin" "$APP/Contents/Resources/runtime/lib" "$APP/Contents/Resources/runtime/share/qemu"
 
-cp ".build/release/MisterDOSPack" "$APP/Contents/MacOS/MisterDOSPack"
+cp ".build/release/ExoDOSToolkit" "$APP/Contents/MacOS/ExoDOSToolkit"
 cp "scripts/Info.plist" "$APP/Contents/Info.plist"
 cp "scripts/install-runtime.sh" "$APP/Contents/Resources/install-runtime.sh"
 chmod +x "$APP/Contents/Resources/install-runtime.sh"
@@ -93,7 +93,7 @@ python3 "$ROOT/scripts/relocate_dylibs.py" \
 
 echo "==> Bundling relocatable Python 3.12 runtime..."
 UV_BIN=""
-for cand in "$HOME/.mister-dos-pack/bin/uv" "$HOME/.local/bin/uv" "$BREW_PREFIX/bin/uv"; do
+for cand in "$HOME/.exodos-toolkit/bin/uv" "$HOME/.mister-dos-pack/bin/uv" "$HOME/.local/bin/uv" "$BREW_PREFIX/bin/uv"; do
   if [[ -x "$cand" ]]; then
     UV_BIN="$cand"
     break
@@ -135,7 +135,7 @@ exec "$PY" -m dosforge "$@"
 EOF
 chmod +x "$RUNTIME_BIN/dosforge"
 
-echo "==> Signing bundled binaries and app..."
+echo "==> Signing bundled Mach-O binaries..."
 SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   SIGN_ARGS+=(--options runtime --timestamp)
@@ -147,47 +147,52 @@ while IFS= read -r -d '' macho; do
   fi
 done < <(find "$APP/Contents/Resources/runtime" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -111 \) -print0)
 
-codesign "${SIGN_ARGS[@]}" "$APP"
-
 echo "==> Verifying bundled tools run self-contained..."
 "$RUNTIME_BIN/mcopy" --version | head -1
 "$RUNTIME_BIN/cabextract" --version | head -1
 "$RUNTIME_BIN/qemu-img" --version | head -1
 "$RUNTIME_BIN/qemu-system-i386" --version | head -1
-PYTHONPATH="$APP/Contents/Resources/ExoDOSConverter:$APP/Contents/Resources/dosforge/src" \
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$APP/Contents/Resources/ExoDOSConverter:$APP/Contents/Resources/dosforge/src" \
   "$RUNTIME_PY/bin/python3" -c "import yaml, PIL, requests, chardet, packcli.build, dosforge; print('Bundled Python OK')"
+find "$APP/Contents/Resources" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
-echo "==> Installing self-contained app to ~/Applications/MisterDOSPack.app..."
+echo "==> Signing app bundle..."
+codesign "${SIGN_ARGS[@]}" "$APP"
+codesign --verify --deep --strict "$APP"
+
+echo "==> Installing self-contained app to ~/Applications/eXoDOS Toolkit.app..."
 mkdir -p "$HOME/Applications"
-rm -rf "$HOME/Applications/MisterDOSPack.app"
-cp -R "$APP" "$HOME/Applications/MisterDOSPack.app"
+rm -rf "$HOME/Applications/eXoDOS Toolkit.app"
+cp -R "$APP" "$HOME/Applications/eXoDOS Toolkit.app"
 
 echo "==> Creating drag-to-Applications DMG..."
 ln -s /Applications "$STAGING_DIR/Applications"
 cat > "$STAGING_DIR/Read Me.txt" << 'EOF'
-MiSTer DOS Pack for macOS
-=========================
+eXoDOS Toolkit for macOS
+========================
 
-1. Drag "MiSTer DOS Pack.app" onto the "Applications" folder.
-2. Open MiSTer DOS Pack from Applications.
+1. Drag "eXoDOS Toolkit.app" onto the "Applications" folder.
+2. Open eXoDOS Toolkit from Applications.
    (If macOS says the app cannot be verified on an unsigned build,
     Right-Click the app and choose Open, or run in Terminal:
-    xattr -cr "/Applications/MiSTer DOS Pack.app")
+    xattr -cr "/Applications/eXoDOS Toolkit.app")
 3. Choose your eXoDOS folder.
-4. Pick your DOS base:
+4. Pick your target hardware (MiSTer AO486/PCXT, or Retro PC with
+   PicoGUS, PicoMEM, PicoIDE, or ZuluIDE) and DOS base:
    - MS-DOS 7.1 (Win95 OSR2, FAT32): Choose your Windows 95 OSR2 Boot.img
      file (not bundled). Best compatibility and no 2 GB disk limit.
    - FreeDOS (Built-in, FAT32): Ready immediately with no floppy needed.
    - MS-DOS 6.22 (FAT16): Choose your MS-DOS 6.22 Disk1-Disk3 .img files
      (limited to ~1.9 GB max VHD size).
 5. Pick one or more games and click Build Pack.
-6. Copy the finished .vhd and cd/ (or floppy/) folders to
-   /media/fat/games/AO486/ on your MiSTer SD card.
+6. Copy the finished .vhd and cd/ (or floppy/) folders to your MiSTer SD card
+   (/media/fat/games/AO486/) or your retro PC storage (PicoMEM / PicoGUS /
+   PicoIDE / ZuluIDE).
 EOF
 
 rm -f "$DMG_PATH"
 hdiutil create \
-  -volname "MiSTer DOS Pack" \
+  -volname "eXoDOS Toolkit" \
   -srcfolder "$STAGING_DIR" \
   -ov \
   -format UDZO \

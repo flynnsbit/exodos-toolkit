@@ -1,11 +1,16 @@
 #!/bin/bash
-# Install qemu, mtools, cabextract, and Python for MiSTer DOS Pack.
-# Python lands in ~/.mister-dos-pack. Disk tools come from Homebrew.
+# Install qemu, mtools, cabextract, and Python for eXoDOS Toolkit.
+# Python lands in ~/.exodos-toolkit (or reuses ~/.mister-dos-pack if present).
+# Disk tools come from Homebrew.
 # Creating /opt/homebrew asks for an administrator password once.
 # Safe to run again.
 set -euo pipefail
 
-ROOT="${MISTER_PACK_RUNTIME:-$HOME/.mister-dos-pack}"
+DEFAULT_ROOT="$HOME/.exodos-toolkit"
+if [[ ! -d "$DEFAULT_ROOT" && -d "$HOME/.mister-dos-pack" ]]; then
+  DEFAULT_ROOT="$HOME/.mister-dos-pack"
+fi
+ROOT="${EXODOS_TOOLKIT_RUNTIME:-${MISTER_PACK_RUNTIME:-$DEFAULT_ROOT}}"
 PY="$ROOT/py"
 BIN="$ROOT/bin"
 UV="$ROOT/bin/uv"

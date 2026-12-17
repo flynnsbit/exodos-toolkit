@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "MisterDOSPack",
+    name: "ExoDOSToolkit",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "MisterDOSPack", targets: ["MisterDOSPack"]),
+        .executable(name: "ExoDOSToolkit", targets: ["ExoDOSToolkit"]),
     ],
     targets: [
-        .executableTarget(name: "MisterDOSPack"),
+        .executableTarget(name: "ExoDOSToolkit"),
     ]
 )

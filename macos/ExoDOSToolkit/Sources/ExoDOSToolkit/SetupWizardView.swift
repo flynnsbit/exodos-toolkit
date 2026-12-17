@@ -71,7 +71,7 @@ struct SetupWizardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Label("Setup Wizard", systemImage: "wand.and.stars")
                     .font(.headline)
-                Text("Configure MiSTer DOS Pack")
+                Text("Configure eXoDOS Toolkit")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -183,7 +183,7 @@ struct SetupWizardView: View {
         return VStack(alignment: .leading, spacing: 14) {
             stepHeader(
                 title: "Step 1: Disk-Imaging Prerequisites",
-                subtitle: "MiSTer DOS Pack uses Python, mtools, cabextract, and QEMU to build bootable DOS VHD images."
+                subtitle: "eXoDOS Toolkit uses Python, mtools, cabextract, and QEMU to build bootable DOS VHD images for MiSTer FPGA and retro PCs."
             )
 
             GroupBox {
@@ -293,7 +293,7 @@ struct SetupWizardView: View {
     private var targetCoreStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             stepHeader(
-                title: "Step 2: Choose Target MiSTer Core or Hardware",
+                title: "Step 2: Choose Target Hardware or FPGA Core",
                 subtitle: "Tailors CD/floppy mounting utilities, audio init scripts, memory managers, and install guidance."
             )
 
@@ -482,7 +482,7 @@ struct SetupWizardView: View {
         return VStack(alignment: .leading, spacing: 14) {
             stepHeader(
                 title: "Step 4: Locate Your eXoDOS & Output Folders",
-                subtitle: "Point to your eXoDOS v6 drive/folder and pick where finished MiSTer VHD packs should be saved."
+                subtitle: "Point to your eXoDOS v6 drive/folder and pick where finished DOS VHD packs should be saved."
             )
 
             GroupBox {

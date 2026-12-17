@@ -206,7 +206,7 @@ enum TargetCore: String, CaseIterable, Identifiable {
         case .misterPCXT: return "MiSTer FPGA — PCXT Core (8088)"
         case .picoMEM: return "Retro PC — PicoMEM"
         case .picoGUS: return "Retro PC — PicoGUS"
-        case .picoIDE: return "Retro PC — PicoIDE"
+        case .picoIDE: return "Retro PC — PicoIDE / ZuluIDE"
         }
     }
 
@@ -216,7 +216,7 @@ enum TargetCore: String, CaseIterable, Identifiable {
         case .misterPCXT: return "MiSTer PCXT"
         case .picoMEM: return "PicoMEM"
         case .picoGUS: return "PicoGUS"
-        case .picoIDE: return "PicoIDE"
+        case .picoIDE: return "PicoIDE / ZuluIDE"
         }
     }
 
@@ -241,7 +241,7 @@ enum TargetCore: String, CaseIterable, Identifiable {
         case .picoGUS:
             return "ISA PicoGUS sound & CD card. Adds CDMKE.SYS + MSCDEX, PGUSINIT, and PGUSCD USB CD mounting."
         case .picoIDE:
-            return "ISA PicoIDE optical/storage bridge. Adds CDMKE.SYS + MSCDEX and PGUSCD USB CD helpers."
+            return "IDE optical/storage emulator (PicoIDE / ZuluIDE). Adds CDMKE.SYS + MSCDEX and CD image helpers for real retro PCs."
         }
     }
 
@@ -265,7 +265,7 @@ enum TargetCore: String, CaseIterable, Identifiable {
         case .picoGUS:
             return "Attach the .vhd to your retro PC storage and copy any cd/ images to the root of your PicoGUS FAT32 USB drive."
         case .picoIDE:
-            return "Attach the .vhd to your retro PC and copy any cd/ images to your PicoIDE FAT32 media."
+            return "Attach the .vhd to your retro PC and copy any cd/ images to your PicoIDE or ZuluIDE FAT32 SD card."
         }
     }
 
@@ -393,7 +393,17 @@ enum HostTools {
         return FileManager.default.fileExists(atPath: root) ? root : nil
     }
 
-    static var runtimeRoot: String { "\(home)/.mister-dos-pack" }
+    static var runtimeRoot: String {
+        let primary = "\(home)/.exodos-toolkit"
+        let legacy = "\(home)/.mister-dos-pack"
+        if FileManager.default.fileExists(atPath: primary) {
+            return primary
+        }
+        if FileManager.default.fileExists(atPath: legacy) {
+            return legacy
+        }
+        return primary
+    }
     static var runtimePython: String { "\(runtimeRoot)/py/bin/python3" }
     static var managedDosassetsRoot: String { "\(runtimeRoot)/dosassets" }
 
@@ -403,8 +413,10 @@ enum HostTools {
             dirs.append(bundledBin)
         }
         dirs.append(contentsOf: [
-            "\(runtimeRoot)/prefix/bin",
-            "\(runtimeRoot)/bin",
+            "\(home)/.exodos-toolkit/prefix/bin",
+            "\(home)/.exodos-toolkit/bin",
+            "\(home)/.mister-dos-pack/prefix/bin",
+            "\(home)/.mister-dos-pack/bin",
             "\(home)/Projects/dosforge/.venv/bin",
             "/opt/homebrew/bin",
             "/usr/local/bin",
@@ -442,7 +454,7 @@ enum HostTools {
            FileManager.default.isExecutableFile(atPath: bundled) || FileManager.default.fileExists(atPath: bundled) {
             return bundled
         }
-        let dev = "\(home)/Projects/MisterDOSPack/scripts/install-runtime.sh"
+        let dev = "\(home)/Projects/exodos-toolkit/macos/ExoDOSToolkit/scripts/install-runtime.sh"
         if FileManager.default.fileExists(atPath: dev) {
             return dev
         }
@@ -579,7 +591,7 @@ enum HostTools {
         return nil
     }
 
-    /// Stage a user-selected `.img`/`.ima` boot floppy into `~/.mister-dos-pack/dosassets/w95/Boot.img`
+    /// Stage a user-selected `.img`/`.ima` boot floppy into `~/.exodos-toolkit/dosassets/w95/Boot.img`
     /// so non-developers never have to create `w95/Boot.img` manually.
     static func stageBootDiskImage(from fileURL: URL) throws -> String {
         let w95Dir = URL(fileURLWithPath: managedDosassetsRoot).appendingPathComponent("w95")
@@ -639,7 +651,7 @@ enum HostTools {
         return nil
     }
 
-    /// Stage user-selected MS-DOS 6.22 disk images (Disk1-3.img/.ima) into ~/.mister-dos-pack/dosassets/msdos622/.
+    /// Stage user-selected MS-DOS 6.22 disk images (Disk1-3.img/.ima) into ~/.exodos-toolkit/dosassets/msdos622/.
     static func stageMsdos622Disks(from urls: [URL]) throws -> String {
         let destDir = URL(fileURLWithPath: managedDosassetsRoot).appendingPathComponent("msdos622")
         try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
