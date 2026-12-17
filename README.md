@@ -4,6 +4,9 @@ Turn your [eXoDOS v6](https://www.retro-exo.com) collection (7,600+ MS-DOS games
 
 ## Quickstart (macOS Native App)
 
+> **Want an AI assistant to install & set up everything automatically?**
+> Hand **[INSTALL_WITH_AI.md](./INSTALL_WITH_AI.md)** to **Antigravity**, **Claude**, **GitHub Copilot**, or **Grok** — it walks the agent step-by-step through checking prerequisites, cloning all repos, building/installing the app, verifying the runtime, and launching the Setup Wizard.
+
 1. **Install**: Download the self-contained macOS `.dmg` from [Releases](https://github.com/flynnsbit/exodos-toolkit/releases) and drag **MiSTer DOS Pack.app** to **Applications** *(zero Homebrew or admin password required — Python 3.12, `mtools`, `cabextract`, `qemu`, `Pillow`, and FreeDOS are built in)*.
    - *First-time launch on an unsigned build:* Right-click the app → **Open** (or run `xattr -cr "/Applications/MiSTer DOS Pack.app"` once).
 2. **Guided Setup Wizard**: Opens automatically on first launch:
