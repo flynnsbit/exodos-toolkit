@@ -1,0 +1,81 @@
+name: Build Windows (Native Rust)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'windows/ExoDOSToolkit/**'
+      - '.github/workflows/build-windows.yml'
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      attach_to_tag:
+        description: 'Optional release tag to attach the Windows ZIP to (e.g. v0.1.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout exodos-toolkit
+        uses: actions/checkout@v4
+        with:
+          path: exodos-toolkit
+
+      - name: Checkout ExoDOSConverter
+        uses: actions/checkout@v4
+        with:
+          repository: flynnsbit/ExoDOSConverter
+          path: ExoDOSConverter
+
+      - name: Checkout dosforge
+        uses: actions/checkout@v4
+        with:
+          repository: flynnsbit/dosforge
+          path: dosforge
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: exodos-toolkit/windows/ExoDOSToolkit
+
+      - name: Install MSYS2 mtools & QEMU
+        shell: pwsh
+        run: |
+          choco install -y qemu --no-progress
+          C:\msys64\usr\bin\bash -lc "pacman -Sy --noconfirm mingw-w64-ucrt-x86_64-mtools"
+
+      - name: Package self-contained Windows ZIP
+        shell: pwsh
+        run: |
+          $root = $PWD.Path
+          & "$root\exodos-toolkit\windows\ExoDOSToolkit\scripts\package-windows.ps1" `
+            -Version "0.1.0" `
+            -ConverterDir "$root\ExoDOSConverter" `
+            -DosforgeDir "$root\dosforge" `
+            -QemuDir "C:\Program Files\qemu" `
+            -MtoolsDir "C:\msys64\ucrt64\bin"
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eXoDOS-Toolkit-win-x64
+          path: exodos-toolkit/windows/ExoDOSToolkit/dist/*.zip
+
+      - name: Attach Windows ZIP to GitHub Release (if tag specified or release event)
+        if: github.event_name == 'release' || inputs.attach_to_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ inputs.attach_to_tag }}" -ne "") { "${{ inputs.attach_to_tag }}" } else { "${{ github.ref_name }}" }
+          $zip = (Get-ChildItem "exodos-toolkit\windows\ExoDOSToolkit\dist\*.zip" | Select-Object -First 1).FullName
+          gh release upload $tag $zip --repo flynnsbit/exodos-toolkit --clobber
