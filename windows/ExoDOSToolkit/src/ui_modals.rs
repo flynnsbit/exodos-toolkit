@@ -28,94 +28,105 @@ fn draw_setup_wizard_modal(ctx: &egui::Context, model: &mut PackModel) {
         "5. Settings & Ready",
     ];
 
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        model.show_wizard = false;
+        return;
+    }
+
     egui::Window::new("Setup Wizard — Configure eXoDOS Toolkit")
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
+        .constrain(true)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .fixed_size(Vec2::new(760.0, 520.0))
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 // Left step rail
                 Frame::NONE
                     .fill(theme::BG_BAR)
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
-                        ui.set_width(195.0);
-                        ui.set_min_height(460.0);
-                        ui.label(RichText::new("Setup Wizard").size(15.0).strong());
-                        ui.label(
-                            RichText::new("Configure eXoDOS Toolkit")
-                                .size(11.5)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                        ui.add_space(10.0);
-
-                        for (idx, title) in steps.iter().enumerate() {
-                            let active = model.wizard_step == idx;
-                            let fill = if active {
-                                theme::ACCENT_FILL
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            let txt_col = if active {
-                                theme::TEXT_PRIMARY
-                            } else {
-                                theme::TEXT_SECONDARY
-                            };
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new(*title).size(12.5).color(txt_col))
-                                        .fill(fill)
-                                        .stroke(Stroke::NONE)
-                                        .corner_radius(CornerRadius::same(6))
-                                        .min_size(Vec2::new(180.0, 28.0)),
-                                )
-                                .clicked()
-                            {
-                                model.wizard_step = idx;
-                            }
-                        }
-
-                        ui.add_space(120.0);
-                        Frame::NONE
-                            .fill(theme::BG_CONTROL)
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.set_width(175.0);
-                                ui.label(
-                                    RichText::new("Current profile")
-                                        .size(10.5)
-                                        .strong()
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} · {}",
-                                        model.settings.target_core.short_label(),
-                                        model.settings.dos_base.short_label()
-                                    ))
-                                    .size(11.5),
-                                );
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} · {}% free",
-                                        model.settings.audio_mode.short_label(),
-                                        model.settings.save_buffer_percent
-                                    ))
-                                    .size(10.5)
+                        ui.vertical(|ui| {
+                            ui.set_width(195.0);
+                            ui.set_min_height(460.0);
+                            ui.label(RichText::new("Setup Wizard").size(15.0).strong());
+                            ui.label(
+                                RichText::new("Configure eXoDOS Toolkit")
+                                    .size(11.5)
                                     .color(theme::TEXT_SECONDARY),
-                                );
-                            });
+                            );
+                            ui.add_space(10.0);
+
+                            for (idx, title) in steps.iter().enumerate() {
+                                let active = model.wizard_step == idx;
+                                let fill = if active {
+                                    theme::ACCENT_FILL
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                let txt_col = if active {
+                                    theme::TEXT_PRIMARY
+                                } else {
+                                    theme::TEXT_SECONDARY
+                                };
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new(*title).size(12.5).color(txt_col))
+                                            .fill(fill)
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(6))
+                                            .min_size(Vec2::new(180.0, 28.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    model.wizard_step = idx;
+                                }
+                            }
+
+                            ui.add_space(120.0);
+                            Frame::NONE
+                                .fill(theme::BG_CONTROL)
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::same(10))
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.set_width(175.0);
+                                        ui.label(
+                                            RichText::new("Current profile")
+                                                .size(10.5)
+                                                .strong()
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · {}",
+                                                model.settings.target_core.short_label(),
+                                                model.settings.dos_base.short_label()
+                                            ))
+                                            .size(11.5),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · {}% free",
+                                                model.settings.audio_mode.short_label(),
+                                                model.settings.save_buffer_percent
+                                            ))
+                                            .size(10.5)
+                                            .color(theme::TEXT_SECONDARY),
+                                        );
+                                    });
+                                });
+                        });
                     });
 
                 ui.add_space(10.0);
 
                 // Right step content
                 ui.vertical(|ui| {
-                    ui.set_min_width(515.0);
+                    ui.set_width(515.0);
+                    ui.set_max_width(515.0);
                     ui.set_min_height(460.0);
                     ScrollArea::vertical().max_height(415.0).show(ui, |ui| {
                         match model.wizard_step {
@@ -271,6 +282,9 @@ fn draw_setup_wizard_modal(ctx: &egui::Context, model: &mut PackModel) {
 
                     ui.separator();
                     ui.horizontal(|ui| {
+                        if ui.button("Close").clicked() {
+                            model.show_wizard = false;
+                        }
                         if model.wizard_step > 0 && ui.button("Back").clicked() {
                             model.wizard_step -= 1;
                         }

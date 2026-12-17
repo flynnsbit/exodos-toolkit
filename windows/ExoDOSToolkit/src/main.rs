@@ -43,7 +43,45 @@ impl eframe::App for ExoDOSToolkitApp {
 }
 
 fn main() -> eframe::Result<()> {
+    let wgpu_options = eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
+            eframe::egui_wgpu::WgpuSetupCreateNew {
+                native_adapter_selector: Some(std::sync::Arc::new(|adapters, surface| {
+                    use eframe::wgpu::DeviceType;
+                    let rank = |dt: DeviceType| match dt {
+                        DeviceType::DiscreteGpu => 0,
+                        DeviceType::IntegratedGpu => 1,
+                        DeviceType::VirtualGpu => 2,
+                        DeviceType::Cpu => 3,
+                        DeviceType::Other => 4,
+                    };
+                    let summary: Vec<String> = adapters
+                        .iter()
+                        .map(|a| {
+                            let info = a.get_info();
+                            let sup = surface.is_none_or(|s| a.is_surface_supported(s));
+                            format!(
+                                "{} ({:?}, {:?}, surface_ok={})",
+                                info.name, info.backend, info.device_type, sup
+                            )
+                        })
+                        .collect();
+                    adapters
+                        .iter()
+                        .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+                        .min_by_key(|a| rank(a.get_info().device_type))
+                        .cloned()
+                        .ok_or_else(|| format!("No suitable wgpu adapter found. Enumerated: {:?}", summary))
+                })),
+                ..Default::default()
+            },
+        ),
+        ..Default::default()
+    };
+
     let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
         viewport: egui::ViewportBuilder::default()
             .with_title("eXoDOS Toolkit")
             .with_inner_size([1160.0, 780.0])

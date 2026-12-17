@@ -875,6 +875,11 @@ impl HostTools {
             dirs_list.push(Self::app_data_dir().join("runtime\\bin"));
             dirs_list.push(Self::app_data_dir().join("runtime\\py"));
             dirs_list.push(PathBuf::from("C:\\Program Files\\qemu"));
+            dirs_list.push(
+                dirs::data_local_dir()
+                    .unwrap_or_else(|| home.join("AppData\\Local"))
+                    .join("agy\\bin"),
+            );
             dirs_list.push(home.join(".local\\bin"));
         }
         #[cfg(not(target_os = "windows"))]
