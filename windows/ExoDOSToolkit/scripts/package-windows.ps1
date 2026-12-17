@@ -146,7 +146,8 @@ eXoDOS Toolkit for Windows (x64)
 Write-Host "==> Verifying bundled Python + Converter + dosforge..."
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONPATH = "$ConvDest;$DosforgeDest"
-& $BundledPy -c "import yaml, PIL, requests, chardet, packcli.build, dosforge; print('Bundled Windows Python OK')"
+& $BundledPy -c "import yaml, PIL, requests, chardet, packcli.build, dosforge, ansi_studio, mistereadmeans; print('Bundled Windows Python OK')"
+if ($LASTEXITCODE -ne 0) { throw "Bundled Windows Python verification failed ($LASTEXITCODE)" }
 
 Write-Host "==> Creating portable ZIP: $ZipPath"
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
