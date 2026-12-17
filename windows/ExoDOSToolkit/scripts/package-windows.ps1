@@ -60,23 +60,25 @@ if (Test-Path $FreedosSrc) {
     if ($LASTEXITCODE -ge 8) { throw "robocopy freedos failed ($LASTEXITCODE)" }
 }
 
-Write-Host "==> Bundling relocatable Python 3.12 runtime via uv..."
+Write-Host "==> Bundling clean relocatable Python 3.12 runtime via uv..."
 $Uv = Get-Command uv -ErrorAction SilentlyContinue
 if (-not $Uv) {
     irm https://astral.sh/uv/install.ps1 | iex
     $env:PATH = "$HOME\.local\bin;$HOME\.cargo\bin;$env:PATH"
 }
-$PyExe = (uv python find 3.12 2>$null)
-if (-not $PyExe) {
-    uv python install 3.12
-    $PyExe = (uv python find 3.12)
-}
+# Always use a uv-managed standalone Python 3.12 (never the host system Python,
+# which may contain developer editable .pth files or extra site-packages).
+uv python install 3.12 --managed-python
+if ($LASTEXITCODE -ne 0) { throw "uv python install 3.12 failed ($LASTEXITCODE)" }
+$PyExe = (uv python find 3.12 --managed-python)
+if ($LASTEXITCODE -ne 0 -or -not $PyExe) { throw "Could not locate uv-managed Python 3.12" }
 $PySrcRoot = Split-Path -Parent $PyExe
 robocopy $PySrcRoot $RuntimePy /MIR /XD __pycache__ test idlelib tkinter turtledemo ensurepip /XF *.pyc *.pyo | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy Python runtime failed ($LASTEXITCODE)" }
 
 $BundledPy = Join-Path $RuntimePy "python.exe"
-uv pip install --python $BundledPy "pyyaml>=6" "pillow>=10" "requests>=2.28" "chardet>=5"
+uv pip install --break-system-packages --python $BundledPy "pyyaml>=6" "pillow>=10" "requests>=2.28" "chardet>=5" "py7zr>=0.21"
+if ($LASTEXITCODE -ne 0) { throw "uv pip install into bundled Python failed ($LASTEXITCODE)" }
 
 Write-Host "==> Bundling Windows mtools..."
 if (-not $MtoolsDir) {
@@ -147,11 +149,34 @@ eXoDOS Toolkit for Windows (x64)
 4. Pick games, preview 1990s ANSI art & Box Art, and click Build Pack.
 "@ | Set-Content -Encoding UTF8 (Join-Path $StageDir "Read Me.txt")
 
-Write-Host "==> Verifying bundled Python + Converter + dosforge..."
+Write-Host "==> Verifying bundled Python + Converter + dosforge + native tools..."
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONPATH = "$ConvDest;$DosforgeDest"
-& $BundledPy -c "import yaml, PIL, requests, chardet, packcli.build, dosforge, ansi_studio, mistereadmeans; print('Bundled Windows Python OK')"
-if ($LASTEXITCODE -ne 0) { throw "Bundled Windows Python verification failed ($LASTEXITCODE)" }
+$savedPath = $env:PATH
+$env:PATH = "$RuntimeBin;$RuntimePy;$env:SystemRoot\System32;$env:SystemRoot"
+try {
+    & $BundledPy -c "import yaml, PIL, requests, chardet, py7zr, packcli.build, dosforge, ansi_studio, mistereadmeans; print('Bundled Windows Python OK')"
+    if ($LASTEXITCODE -ne 0) { throw "Bundled Windows Python verification failed ($LASTEXITCODE)" }
+
+    foreach ($reqExe in @("mcopy.exe", "mformat.exe", "mmd.exe", "mdir.exe", "qemu-img.exe", "qemu-system-i386.exe")) {
+        $p = Join-Path $RuntimeBin $reqExe
+        if (-not (Test-Path $p)) { throw "Required bundled tool missing: $p" }
+        $verOut = & $p --version
+        if ($LASTEXITCODE -ne 0) { throw "Bundled tool failed to run (missing DLL?): $reqExe ($LASTEXITCODE)" }
+        $verOut | Select-Object -First 1
+    }
+
+    foreach ($reqRom in @("bios-256k.bin", "vgabios-stdvga.bin")) {
+        if (-not (Test-Path (Join-Path $RuntimeBin "share\$reqRom"))) {
+            throw "Required QEMU BIOS ROM missing from runtime\bin\share\: $reqRom"
+        }
+    }
+
+    & (Join-Path $RuntimeBin "dosforge.cmd") --version
+    if ($LASTEXITCODE -ne 0) { throw "Bundled dosforge.cmd failed ($LASTEXITCODE)" }
+} finally {
+    $env:PATH = $savedPath
+}
 
 Write-Host "==> Creating portable ZIP: $ZipPath"
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
