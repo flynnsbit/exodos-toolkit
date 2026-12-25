@@ -49,6 +49,63 @@ enum StarterPackPreset: String, CaseIterable, Identifiable {
     }
 }
 
+enum Win3xStarterPackPreset: String, CaseIterable, Identifiable {
+    case win31Classics10 = "Win3.1 Classics (10)"
+    case cdShowcase = "CD-ROM Showcase (10)"
+    case top25Win3x = "Top 25 Win3.1"
+    case top100Verified = "Top 100 Verified"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .win31Classics10: return "sparkles"
+        case .cdShowcase: return "opticaldisc"
+        case .top25Win3x: return "star.fill"
+        case .top100Verified: return "checkmark.seal.fill"
+        }
+    }
+
+    var packName: String {
+        switch self {
+        case .win31Classics10: return "Win3x_Classics_10"
+        case .cdShowcase: return "Win3x_CD_Showcase"
+        case .top25Win3x: return "Win3x_Top_25"
+        case .top100Verified: return "eXoWin3x_Top100"
+        }
+    }
+}
+
+enum Win3xStreamVhdSize: Int, CaseIterable, Identifiable {
+    case auto = 0
+    case gb4 = 4096
+    case gb8 = 8192
+    case gb16 = 16384
+    case gb24 = 24576
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "Auto-size Standard VHD (Recommended)"
+        case .gb4: return "4 GB Streaming FAT32 VHD"
+        case .gb8: return "8 GB Streaming FAT32 VHD"
+        case .gb16: return "16 GB Streaming FAT32 VHD"
+        case .gb24: return "24 GB Streaming FAT32 VHD (Full Collection)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .auto: return "Auto VHD"
+        case .gb4: return "4 GB Stream"
+        case .gb8: return "8 GB Stream"
+        case .gb16: return "16 GB Stream"
+        case .gb24: return "24 GB Stream"
+        }
+    }
+}
+
 enum CuratedListFilter: String, CaseIterable, Identifiable {
     case all = "all"
     case exodosFavorites = "favs"
@@ -300,8 +357,12 @@ enum BuildOutcome: Equatable {
 
 @MainActor
 final class PackModel: ObservableObject {
+    @Published var collectionMode: CollectionMode
     @Published var converter: String
     @Published var collection: String
+    @Published var win3xCollection: String
+    @Published var win3xStreamVhdMb: Int
+    @Published var win3xResumeBuild: Bool
     @Published var dosassets: String
     @Published var output: String
     @Published var targetCore: TargetCore
@@ -367,8 +428,10 @@ final class PackModel: ObservableObject {
     @Published var showSetupDetails = false
     @Published var transientError: String?
     @Published var detectedExoDOSPaths: [String] = []
+    @Published var detectedExoWin3xPaths: [String] = []
     @Published var detectedWin95BootPaths: [String] = []
     @Published var detectedMisterDestinations: [String] = []
+    private var savedSelectionByMode: [CollectionMode: Set<String>] = [:]
     @Published var misterCopyStatus: String?
     @Published var isCopyingToMister = false
 
@@ -484,6 +547,17 @@ final class PackModel: ObservableObject {
             collection = ""
         }
 
+        let storedWin3x = defaults.string(forKey: "win3xCollection") ?? ""
+        if !storedWin3x.isEmpty {
+            win3xCollection = HostTools.normalizeWin3xCollectionRoot(storedWin3x)
+        } else {
+            let win3xAuto = ["/Volumes/_eXo/eXoWin3x", "/Volumes/exowin3x/eXoWin3x", "/Volumes/eXoWin3x", "\(home)/eXoWin3x"]
+            win3xCollection = win3xAuto.first(where: { HostTools.win3xCollectionZipsDir($0) != nil }) ?? ""
+        }
+        collectionMode = CollectionMode(rawValue: defaults.string(forKey: "collectionMode") ?? "") ?? .exodos
+        win3xStreamVhdMb = defaults.integer(forKey: "win3xStreamVhdMb")
+        win3xResumeBuild = defaults.bool(forKey: "win3xResumeBuild")
+
         let storedAssets = defaults.string(forKey: "dosassets") ?? ""
         if !storedAssets.isEmpty, HostTools.msdos71BootImage(dosassets: storedAssets) != nil {
             dosassets = storedAssets
@@ -542,8 +616,12 @@ final class PackModel: ObservableObject {
 
     func save() {
         let defaults = UserDefaults.standard
+        defaults.set(collectionMode.rawValue, forKey: "collectionMode")
         defaults.set(converter, forKey: "converter")
         defaults.set(collection, forKey: "collection")
+        defaults.set(win3xCollection, forKey: "win3xCollection")
+        defaults.set(win3xStreamVhdMb, forKey: "win3xStreamVhdMb")
+        defaults.set(win3xResumeBuild, forKey: "win3xResumeBuild")
         defaults.set(dosassets, forKey: "dosassets")
         defaults.set(output, forKey: "output")
         defaults.set(targetCore.rawValue, forKey: "targetCore")
@@ -1062,14 +1140,55 @@ final class PackModel: ObservableObject {
         }
     }
 
+    var isWin3xMode: Bool {
+        collectionMode == .exowin3x
+    }
+
+    var activeCollectionPath: String {
+        isWin3xMode
+            ? HostTools.normalizeWin3xCollectionRoot(win3xCollection)
+            : HostTools.normalizeCollectionRoot(collection)
+    }
+
+    func switchCollectionMode(_ newMode: CollectionMode) {
+        guard newMode != collectionMode, !running else { return }
+        savedSelectionByMode[collectionMode] = selection
+        collectionMode = newMode
+        isBatchFilterMutation = true
+        query = ""
+        filterMode = .all
+        selectedGenres.removeAll()
+        selectedYears.removeAll()
+        cdFilter = .all
+        curatedListFilter = .all
+        isBatchFilterMutation = false
+        packName = ""
+        previewedGame = nil
+        previewedGameTitle = nil
+        previewArtImage = nil
+        previewMetadataImage = nil
+        previewBoxArtImage = nil
+        previewBoxArtPath = nil
+        previewError = nil
+        buildOutcome = .idle
+        misterCopyStatus = nil
+        selection = savedSelectionByMode[newMode] ?? []
+        save()
+        reloadCatalog()
+        refreshEnvironment()
+    }
+
     var csvPath: String {
         URL(fileURLWithPath: converter)
-            .appendingPathComponent("data/eXoDOSv6.csv")
+            .appendingPathComponent("data/\(collectionMode.csvFilename)")
             .path
     }
 
     func reloadCatalog() {
-        let loaded = Catalog.load(csvPath: csvPath)
+        let loaded = Catalog.load(
+            csvPath: csvPath,
+            metadataTsvName: collectionMode.metadataTsvFilename
+        )
         games = loaded
         let validTitles = Set(loaded.map(\.title))
         selection = selection.intersection(validTitles)
@@ -1112,7 +1231,14 @@ final class PackModel: ObservableObject {
 
     func refreshEnvironment() {
         pythonPath = HostTools.findPython() ?? ""
-        missingTools = HostTools.requiredTools(for: dosBase).filter { HostTools.locate($0) == nil }
+        if isWin3xMode {
+            let bootStatus = HostTools.win3xBootBaseStatus(dosassets: dosassets, converter: converter)
+            let needsQemu = bootStatus.detail.contains("Boot.img")
+            let req = needsQemu ? HostTools.requiredTools(for: .msdos71) : ["mformat", "mcopy", "mmd", "mattrib"]
+            missingTools = req.filter { HostTools.locate($0) == nil }
+        } else {
+            missingTools = HostTools.requiredTools(for: dosBase).filter { HostTools.locate($0) == nil }
+        }
         refreshAutoDetections()
     }
 
@@ -1120,12 +1246,19 @@ final class PackModel: ObservableObject {
         let fm = FileManager.default
         let home = HostTools.home
 
-        // 1. Auto-detect mounted eXoDOS collections
+        // 1. Auto-detect mounted eXoDOS and eXoWin3x collections
         var exoCandidates: [String] = []
+        var win3xCandidates: [String] = []
         let fixedExo = ["\(home)/eXoDOS", "\(home)/Games/eXoDOS"]
         for p in fixedExo {
             if fm.fileExists(atPath: "\(p)/eXo/eXoDOS") || fm.fileExists(atPath: "\(p)/Data/Platforms/MS-DOS.xml") {
                 exoCandidates.append(p)
+            }
+        }
+        let fixedWin3x = ["\(home)/eXoWin3x", "\(home)/Games/eXoWin3x"]
+        for p in fixedWin3x {
+            if HostTools.win3xCollectionZipsDir(p) != nil || fm.fileExists(atPath: "\(p)/Data/Platforms/Windows 3x.xml") {
+                win3xCandidates.append(p)
             }
         }
         if let vols = try? fm.contentsOfDirectory(atPath: "/Volumes") {
@@ -1136,9 +1269,18 @@ final class PackModel: ObservableObject {
                         if !exoCandidates.contains(sub) { exoCandidates.append(sub) }
                     }
                 }
+                for sub in ["\(base)/eXoWin3x", "\(base)/eXoWin3X", base] {
+                    if HostTools.win3xCollectionZipsDir(sub) != nil || fm.fileExists(atPath: "\(sub)/Data/Platforms/Windows 3x.xml") {
+                        if !win3xCandidates.contains(sub) { win3xCandidates.append(sub) }
+                    }
+                }
             }
         }
         detectedExoDOSPaths = exoCandidates
+        detectedExoWin3xPaths = win3xCandidates
+        if win3xCollection.isEmpty, let firstW3x = win3xCandidates.first {
+            win3xCollection = firstW3x
+        }
 
         // 2. Auto-detect Win95 OSR2 boot floppy images/folders in ~/Downloads & /Volumes
         var bootCandidates: [String] = []
@@ -1157,21 +1299,60 @@ final class PackModel: ObservableObject {
         }
         detectedWin95BootPaths = Array(bootCandidates.prefix(4))
 
-        // 3. Auto-detect mounted MiSTer SD card or SMB share (/Volumes/MiSTer/games/AO486 etc.)
+        // 3. Auto-detect mounted MiSTer SD card or SMB share (/Volumes/MiSTer/games/AO486, Z486, etc.)
         var misterDests: [String] = []
+        let rels = isWin3xMode
+            ? ["games/Z486", "media/fat/games/Z486", "Z486", "games/AO486", "media/fat/games/AO486"]
+            : ["games/AO486", "media/fat/games/AO486", "AO486", "games/Z486"]
         if let vols = try? fm.contentsOfDirectory(atPath: "/Volumes") {
             for vol in vols.sorted() where !vol.hasPrefix(".") {
                 let base = "/Volumes/\(vol)"
-                for rel in ["games/AO486", "media/fat/games/AO486", "AO486"] {
+                for rel in rels {
                     let full = "\(base)/\(rel)"
                     var isDir: ObjCBool = false
                     if fm.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue {
-                        misterDests.append(full)
+                        if !misterDests.contains(full) { misterDests.append(full) }
                     }
                 }
             }
         }
         detectedMisterDestinations = misterDests
+    }
+
+    func applyWin3xStarterPack(_ preset: Win3xStarterPackPreset) {
+        let picks: [Game]
+        switch preset {
+        case .win31Classics10:
+            let targets: Set<String> = ["chch3x", "comixzon", "myst", "simc2k", "simtow", "civwin", "jezzball", "skifree", "3dup", "rodent", "castwind", "cstime"]
+            let exact = games.filter { targets.contains($0.dosname.lowercased()) }
+            picks = exact.count >= 5
+                ? Array(exact.prefix(10))
+                : Array(games.sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }.prefix(10))
+        case .cdShowcase:
+            picks = Array(
+                games
+                    .filter(\.hasCD)
+                    .sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }
+                    .prefix(10)
+            )
+        case .top25Win3x:
+            picks = Array(
+                games
+                    .filter { ($0.communityRank ?? Int.max) <= 25 }
+                    .sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }
+                    .prefix(25)
+            )
+        case .top100Verified:
+            picks = games
+                .filter(\.inTop300Pack)
+                .sorted { ($0.communityRank ?? Int.max) < ($1.communityRank ?? Int.max) }
+        }
+        guard !picks.isEmpty else { return }
+        selection = Set(picks.map(\.title))
+        packName = preset.packName
+        if generateReadmeAns, let first = picks.first {
+            loadAnsiPreview(for: first, openSheet: false)
+        }
     }
 
     func applyStarterPack(_ preset: StarterPackPreset) {
@@ -1400,7 +1581,7 @@ final class PackModel: ObservableObject {
         if openSheet {
             showAnsiPreviewSheet = true
         }
-        let cacheKeyStr = "\(game.title)|\(collection)"
+        let cacheKeyStr = "\(collectionMode.rawValue)|\(game.title)|\(activeCollectionPath)"
         if !aiEnhance && !clearAiCache, let cached = ansiPreviewCache.object(forKey: cacheKeyStr as NSString) {
             previewedGameTitle = cached.title
             previewFromXML = cached.fromXML
@@ -1450,7 +1631,8 @@ final class PackModel: ObservableObject {
         previewAiEnhancing = aiEnhance
         previewError = nil
 
-        let colRoot = HostTools.normalizeCollectionRoot(collection)
+        let colRoot = activeCollectionPath
+        let platformArg = collectionMode.platformArg
         let convDir = converter
         let titleArg = game.title
         let dosnameArg = game.dosname
@@ -1475,6 +1657,7 @@ final class PackModel: ObservableObject {
                 "--title", titleArg,
                 "--dosname", dosnameArg,
                 "--collection", colRoot,
+                "--platform", platformArg,
                 "--year", yearArg,
                 "--genres", genresArg,
             ]
@@ -1678,7 +1861,7 @@ final class PackModel: ObservableObject {
         if selection.count == 1, let only = selection.first {
             return Game(title: only, dosname: "").displayName
         }
-        return "DOS Pack"
+        return isWin3xMode ? "eXoWin3x Pack" : "DOS Pack"
     }
 
     var sanitizedOutputName: String {
@@ -1688,81 +1871,108 @@ final class PackModel: ObservableObject {
     var expectedPackPreviewPath: String {
         let outDisplay = HostTools.displayPath(output)
         let folder = sanitizedOutputName
-        return "\(outDisplay)/ao486/\(folder)/\(folder).vhd"
+        let sub = isWin3xMode ? "exowin3x" : "ao486"
+        return "\(outDisplay)/\(sub)/\(folder)/\(folder).vhd"
     }
 
     var preflight: [PreflightItem] {
         var items: [PreflightItem] = []
 
-        // 1. eXoDOS collection
-        let normalizedCol = HostTools.normalizeCollectionRoot(collection)
-        let exoPath = URL(fileURLWithPath: normalizedCol).appendingPathComponent("eXo/eXoDOS").path
-        let collectionOK = !normalizedCol.isEmpty && FileManager.default.fileExists(atPath: exoPath)
-        items.append(PreflightItem(
-            id: "collection",
-            title: "eXoDOS folder",
-            ok: collectionOK,
-            detail: collectionOK
-                ? HostTools.displayPath(normalizedCol)
-                : "Choose your main eXoDOS folder (containing eXo/eXoDOS).",
-            technicalDetail: collectionOK ? exoPath : nil
-        ))
+        if isWin3xMode {
+            // 1. eXoWin3x collection
+            let normW3x = HostTools.normalizeWin3xCollectionRoot(win3xCollection)
+            let zipsPath = HostTools.win3xCollectionZipsDir(win3xCollection)
+            let colOK = !normW3x.isEmpty && zipsPath != nil
+            items.append(PreflightItem(
+                id: "win3xCollection",
+                title: "eXoWin3x folder",
+                ok: colOK,
+                detail: colOK
+                    ? HostTools.displayPath(normW3x)
+                    : "Choose your main eXoWin3x folder (containing eXo/eXoWin3x).",
+                technicalDetail: zipsPath
+            ))
 
-        // 2. DOS boot media (adapts to selected DOS base)
-        switch dosBase {
-        case .msdos71:
-            if let image = HostTools.msdos71BootImage(dosassets: dosassets) {
-                items.append(PreflightItem(
-                    id: "dos",
-                    title: "DOS 7.1 boot disk",
-                    ok: true,
-                    detail: URL(fileURLWithPath: image).lastPathComponent,
-                    technicalDetail: HostTools.displayPath(image)
-                ))
-            } else {
-                items.append(PreflightItem(
-                    id: "dos",
-                    title: "DOS 7.1 boot disk",
-                    ok: false,
-                    detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).",
-                    technicalDetail: nil
-                ))
-            }
-        case .freedos:
-            if let fdRoot = HostTools.freedosAssetsRoot(dosassets: dosassets) {
-                items.append(PreflightItem(
-                    id: "dos",
-                    title: "FreeDOS boot files",
-                    ok: true,
-                    detail: "Built-in FreeDOS ready (no floppy needed)",
-                    technicalDetail: HostTools.displayPath(fdRoot)
-                ))
-            } else {
-                items.append(PreflightItem(
-                    id: "dos",
-                    title: "FreeDOS boot files",
-                    ok: false,
-                    detail: "Choose a folder containing a freedos/ directory with KERNEL.SYS.",
-                    technicalDetail: nil
-                ))
-            }
-        case .msdos622:
-            if let found = HostTools.msdos622BootImage(dosassets: dosassets) {
-                items.append(PreflightItem(
-                    id: "dos",
-                    title: "MS-DOS 6.22 install disks",
-                    ok: true,
-                    detail: "\(found.diskCount) disk \(found.diskCount == 1 ? "image" : "images") found (FAT16 · ≤ 1.9 GB)",
-                    technicalDetail: HostTools.displayPath(found.root)
-                ))
-            } else {
-                items.append(PreflightItem(
-                    id: "dos",
-                    title: "MS-DOS 6.22 install disks",
-                    ok: false,
-                    detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or folder containing them).",
-                    technicalDetail: nil
-                ))
+            // 2. MS-DOS 7.1 W3XSTART boot base
+            let bootStatus = HostTools.win3xBootBaseStatus(dosassets: dosassets, converter: converter)
+            items.append(PreflightItem(
+                id: "dos",
+                title: "MS-DOS 7.1 W3XSTART base",
+                ok: bootStatus.ok,
+                detail: bootStatus.detail,
+                technicalDetail: bootStatus.technical
+            ))
+        } else {
+            // 1. eXoDOS collection
+            let normalizedCol = HostTools.normalizeCollectionRoot(collection)
+            let exoPath = URL(fileURLWithPath: normalizedCol).appendingPathComponent("eXo/eXoDOS").path
+            let collectionOK = !normalizedCol.isEmpty && FileManager.default.fileExists(atPath: exoPath)
+            items.append(PreflightItem(
+                id: "collection",
+                title: "eXoDOS folder",
+                ok: collectionOK,
+                detail: collectionOK
+                    ? HostTools.displayPath(normalizedCol)
+                    : "Choose your main eXoDOS folder (containing eXo/eXoDOS).",
+                technicalDetail: collectionOK ? exoPath : nil
+            ))
+
+            // 2. DOS boot media (adapts to selected DOS base)
+            switch dosBase {
+            case .msdos71:
+                if let image = HostTools.msdos71BootImage(dosassets: dosassets) {
+                    items.append(PreflightItem(
+                        id: "dos",
+                        title: "DOS 7.1 boot disk",
+                        ok: true,
+                        detail: URL(fileURLWithPath: image).lastPathComponent,
+                        technicalDetail: HostTools.displayPath(image)
+                    ))
+                } else {
+                    items.append(PreflightItem(
+                        id: "dos",
+                        title: "DOS 7.1 boot disk",
+                        ok: false,
+                        detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).",
+                        technicalDetail: nil
+                    ))
+                }
+            case .freedos:
+                if let fdRoot = HostTools.freedosAssetsRoot(dosassets: dosassets) {
+                    items.append(PreflightItem(
+                        id: "dos",
+                        title: "FreeDOS boot files",
+                        ok: true,
+                        detail: "Built-in FreeDOS ready (no floppy needed)",
+                        technicalDetail: HostTools.displayPath(fdRoot)
+                    ))
+                } else {
+                    items.append(PreflightItem(
+                        id: "dos",
+                        title: "FreeDOS boot files",
+                        ok: false,
+                        detail: "Choose a folder containing a freedos/ directory with KERNEL.SYS.",
+                        technicalDetail: nil
+                    ))
+                }
+            case .msdos622:
+                if let found = HostTools.msdos622BootImage(dosassets: dosassets) {
+                    items.append(PreflightItem(
+                        id: "dos",
+                        title: "MS-DOS 6.22 install disks",
+                        ok: true,
+                        detail: "\(found.diskCount) disk \(found.diskCount == 1 ? "image" : "images") found (FAT16 · ≤ 1.9 GB)",
+                        technicalDetail: HostTools.displayPath(found.root)
+                    ))
+                } else {
+                    items.append(PreflightItem(
+                        id: "dos",
+                        title: "MS-DOS 6.22 install disks",
+                        ok: false,
+                        detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or folder containing them).",
+                        technicalDetail: nil
+                    ))
+                }
             }
         }
 
@@ -1799,7 +2009,9 @@ final class PackModel: ObservableObject {
 
         // 4. Bundled converter engine (only surfaced prominently if broken)
         let packcli = URL(fileURLWithPath: converter).appendingPathComponent("packcli/__main__.py").path
+        let w3xBuilder = URL(fileURLWithPath: converter).appendingPathComponent("scripts/win3x_pack_builder.py").path
         let converterOK = FileManager.default.fileExists(atPath: packcli)
+            && (!isWin3xMode || FileManager.default.fileExists(atPath: w3xBuilder))
         items.append(PreflightItem(
             id: "converter",
             title: "Pack engine",
@@ -1829,17 +2041,23 @@ final class PackModel: ObservableObject {
         switch field {
         case .collection:
             collection = HostTools.normalizeCollectionRoot(first.path)
+        case .win3xCollection:
+            win3xCollection = HostTools.normalizeWin3xCollectionRoot(first.path)
         case .dosassets:
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir), !isDir.boolValue {
-                do {
-                    if dosBase == .msdos622 {
-                        dosassets = try HostTools.stageMsdos622Disks(from: urls)
-                    } else {
-                        dosassets = try HostTools.stageBootDiskImage(from: first)
+                if first.pathExtension.lowercased() == "zip" {
+                    dosassets = first.path
+                } else {
+                    do {
+                        if !isWin3xMode && dosBase == .msdos622 {
+                            dosassets = try HostTools.stageMsdos622Disks(from: urls)
+                        } else {
+                            dosassets = try HostTools.stageBootDiskImage(from: first)
+                        }
+                    } catch {
+                        transientError = "Could not copy boot disk image: \(error.localizedDescription)"
                     }
-                } catch {
-                    transientError = "Could not copy boot disk image: \(error.localizedDescription)"
                 }
             } else {
                 dosassets = first.path
@@ -1913,7 +2131,7 @@ final class PackModel: ObservableObject {
 
         let name = effectivePackName
         let launcher: String
-        if singleGameLaunchMode == .mymenu {
+        if isWin3xMode || singleGameLaunchMode == .mymenu {
             launcher = "mymenu"
         } else {
             launcher = selection.count == 1 ? "none" : "mymenu"
@@ -1933,22 +2151,25 @@ final class PackModel: ObservableObject {
         try? FileManager.default.createDirectory(at: recipesDir, withIntermediateDirectories: true)
         let recipeURL = recipesDir.appendingPathComponent("\(safeFileName(name)).yaml")
         let titles = selectedGames.map(\.title)
-        let buildDosassets = effectiveDosassetsForBuild
-        let effectiveQemm = targetCore.supports386MemoryManagers && includeQemm
+        let buildDosassets = isWin3xMode ? dosassets : effectiveDosassetsForBuild
+        let effectiveQemm = !isWin3xMode && targetCore.supports386MemoryManagers && includeQemm
         let yaml = recipeYAML(
             name: name,
+            collectionType: collectionMode.rawValue,
             games: titles,
             launcher: launcher,
-            target: targetCore.recipeTarget,
-            audio: audioMode.rawValue,
-            dosMode: dosBase.rawValue,
+            target: isWin3xMode ? "mister" : targetCore.recipeTarget,
+            audio: isWin3xMode ? "sb" : audioMode.rawValue,
+            dosMode: isWin3xMode ? "msdos71" : dosBase.rawValue,
             includeQemm: effectiveQemm,
             generateReadmeAns: generateReadmeAns,
             readmePreviewStyle: readmePreviewStyle.rawValue,
             fullscreenAnsi: myMenuFullscreenAnsi,
             overlayDelay: myMenuOverlayDelaySecs,
             saveBufferPercent: saveBufferPercent,
-            collection: HostTools.normalizeCollectionRoot(collection),
+            win3xStreamVhdMb: isWin3xMode ? win3xStreamVhdMb : 0,
+            win3xResume: isWin3xMode ? win3xResumeBuild : false,
+            collection: activeCollectionPath,
             output: output,
             dosassets: buildDosassets
         )
@@ -1963,11 +2184,18 @@ final class PackModel: ObservableObject {
         }
 
         append("Pack: \(name) (\(titles.count) \(titles.count == 1 ? "game" : "games"))\n")
-        append("Target: \(targetCore.title)\n")
-        append(launcher == "none"
-            ? "Mode: Direct boot into game (sound menu preserved)\n"
-            : "Mode: MyMenu multi-game launcher\n")
-        append("\(dosBase.shortLabel) · \(audioMode.shortLabel) · ~\(saveBufferPercent)% free space · \(generateReadmeAns ? readmePreviewStyle.shortLabel : "No README") · external CD/floppy media\n\n")
+        if isWin3xMode {
+            append("Target: MiSTer FPGA — eXoWin3x / z486 (S3 Vision864 + SB16)\n")
+            append("Mode: Windows 3.1 FAT32 VHD (MS-DOS 7.1 W3XSTART + MyMenu)\n")
+            let streamNote = win3xStreamVhdMb > 0 ? "\(win3xStreamVhdMb) MB streaming VHD" : "Auto-sized FAT32 VHD"
+            append("\(streamNote) · \(generateReadmeAns ? readmePreviewStyle.shortLabel : "No README") · external CD/floppy media\n\n")
+        } else {
+            append("Target: \(targetCore.title)\n")
+            append(launcher == "none"
+                ? "Mode: Direct boot into game (sound menu preserved)\n"
+                : "Mode: MyMenu multi-game launcher\n")
+            append("\(dosBase.shortLabel) · \(audioMode.shortLabel) · ~\(saveBufferPercent)% free space · \(generateReadmeAns ? readmePreviewStyle.shortLabel : "No README") · external CD/floppy media\n\n")
+        }
 
         if generateReadmeAns && autoGenerateAiAnsiOnBuild {
             if canAutoGenerateAiAnsi {
@@ -2001,9 +2229,11 @@ final class PackModel: ObservableObject {
             return
         }
 
-        let colRoot = HostTools.normalizeCollectionRoot(collection)
+        let colRoot = activeCollectionPath
+        let platformArg = collectionMode.platformArg
+        let modeRaw = collectionMode.rawValue
         let convDir = converter
-        let collectionKey = collection
+        let collectionKey = activeCollectionPath
         let providerArg = aiAnsiProvider.rawValue
         let providerTitle = aiAnsiProvider.shortTitle
         let apiKeyArg = aiAnsiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2061,6 +2291,7 @@ final class PackModel: ObservableObject {
                 "--batch-file", batchFileURL.path,
                 "--workers", "\(workerCount)",
                 "--collection", colRoot,
+                "--platform", platformArg,
                 "--ai-provider", providerArg,
                 "--ai-api-key", apiKeyArg,
                 "--ai-model", modelArg,
@@ -2127,7 +2358,7 @@ final class PackModel: ObservableObject {
                     let artImg = artData.flatMap { AnsiRenderer.render(ansiData: $0, columns: 80, rows: 25) }
                     let metaImg = metaData.flatMap { AnsiRenderer.render(ansiData: $0, columns: 80, rows: 25) }
                     let artByteCount = (obj["art_bytes"] as? Int) ?? (artData?.count ?? 0)
-                    let cacheKeyStr = "\(title)|\(collectionKey)"
+                    let cacheKeyStr = "\(modeRaw)|\(title)|\(collectionKey)"
                     let gameObj = gamesByTitle[title]
                     let doneNow = completedCount
 
@@ -2276,6 +2507,7 @@ final class PackModel: ObservableObject {
         env["PYTHONPATH"] = "\(converter):\(dosforgeSrc)"
         env["MISTER_DOSFORGE_SRC"] = dosforgeSrc
         env["EXODOS_COLLECTION"] = HostTools.normalizeCollectionRoot(collection)
+        env["EXOWIN3X_COLLECTION"] = HostTools.normalizeWin3xCollectionRoot(win3xCollection)
         env["DOSFORGE_DOSASSETS_DIR"] = buildDosassets
         env["MISTER_PACK_OUT"] = output
         proc.environment = env
@@ -2340,6 +2572,20 @@ final class PackModel: ObservableObject {
             } else {
                 if line.contains("Loading metadatas") {
                     buildOutcome = .running(phase: "Loading eXoDOS metadata…")
+                } else if line.contains("Preparing MS-DOS 7.1 W3XSTART") {
+                    buildOutcome = .running(phase: "Preparing MS-DOS 7.1 W3XSTART boot base…")
+                } else if line.contains("] Staging ") || line.contains("] Reusing staged ") {
+                    buildOutcome = .running(phase: line)
+                } else if line.contains("[BATCH FLUSH]") {
+                    buildOutcome = .running(phase: line)
+                } else if line.contains("Generating MyMenu 80x25 ANSI") {
+                    buildOutcome = .running(phase: "Generating MyMenu 80×25 ANSI art & metadata…")
+                } else if line.contains("Initializing ") && line.contains("streaming FAT32 VHD") {
+                    buildOutcome = .running(phase: "Initializing streaming FAT32 VHD…")
+                } else if line.contains("Finalizing streaming FAT32 VHD") {
+                    buildOutcome = .running(phase: "Finalizing FAT32 VHD footer & FSInfo…")
+                } else if line.contains("Creating ") && line.contains("FAT32 VHD") {
+                    buildOutcome = .running(phase: "Creating MS-DOS 7.1 + Windows 3.1 FAT32 VHD…")
                 } else if line.contains("starting conversion") {
                     buildOutcome = .running(phase: "Converting game files and launch scripts…")
                 } else if line.contains("Assembling MyMenu") {
@@ -2383,7 +2629,8 @@ final class PackModel: ObservableObject {
         }
 
         if status == 0 {
-            let fallbackDir = URL(fileURLWithPath: output).appendingPathComponent("ao486").path
+            let fallbackSub = isWin3xMode ? "exowin3x" : "ao486"
+            let fallbackDir = URL(fileURLWithPath: output).appendingPathComponent(fallbackSub).path
             buildOutcome = .succeeded(
                 packDir: detectedPackDir ?? fallbackDir,
                 vhdPath: detectedVhdPath
@@ -2459,6 +2706,7 @@ final class PackModel: ObservableObject {
 
     private func recipeYAML(
         name: String,
+        collectionType: String = "exodos",
         games: [String],
         launcher: String,
         target: String,
@@ -2470,6 +2718,8 @@ final class PackModel: ObservableObject {
         fullscreenAnsi: Bool = false,
         overlayDelay: Double = 2.0,
         saveBufferPercent: Int,
+        win3xStreamVhdMb: Int = 0,
+        win3xResume: Bool = false,
         collection: String,
         output: String,
         dosassets: String
@@ -2477,6 +2727,7 @@ final class PackModel: ObservableObject {
         var lines = [
             "# eXoDOS Toolkit recipe.",
             "name: \(yamlQuote(name))",
+            "collection_type: \(collectionType)",
             "collection: \(yamlQuote(collection))",
             "output: \(yamlQuote(output))",
             "dosassets: \(yamlQuote(dosassets))",
@@ -2498,8 +2749,12 @@ final class PackModel: ObservableObject {
             "  fullscreen_ansi: \(fullscreenAnsi ? "true" : "false")",
             "  overlay_delay: \(String(format: "%g", max(0.5, overlayDelay)))",
             "  save_buffer_percent: \(saveBufferPercent)",
-            "",
         ])
+        if collectionType == "exowin3x" {
+            lines.append("  win3x_stream_vhd_mb: \(max(0, win3xStreamVhdMb))")
+            lines.append("  win3x_resume: \(win3xResume ? "true" : "false")")
+        }
+        lines.append("")
         return lines.joined(separator: "\n")
     }
 

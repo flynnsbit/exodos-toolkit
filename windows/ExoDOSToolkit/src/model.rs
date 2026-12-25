@@ -3,9 +3,9 @@
 
 use crate::ansi_renderer::render_ansi;
 use crate::catalog::{
-    load_catalog, split_title_and_year, AiAnsiLayout, AiAnsiProvider, AiAnsiTitleStyle, AudioMode,
-    CdFilterMode, CuratedListFilter, DosBase, Game, HostTools, ReadmePreviewStyle,
-    SingleGameLaunchMode, StarterPackPreset, TargetCore,
+    load_catalog_with_meta, split_title_and_year, AiAnsiLayout, AiAnsiProvider, AiAnsiTitleStyle,
+    AudioMode, CdFilterMode, CollectionMode, CuratedListFilter, DosBase, Game, HostTools,
+    ReadmePreviewStyle, SingleGameLaunchMode, StarterPackPreset, TargetCore, Win3xStarterPackPreset,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
@@ -70,8 +70,12 @@ pub enum PreviewTab {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedSettings {
+    pub collection_mode: CollectionMode,
     pub converter: String,
     pub collection: String,
+    pub win3x_collection: String,
+    pub win3x_stream_vhd_mb: u32,
+    pub win3x_resume_build: bool,
     pub dosassets: String,
     pub output: String,
     pub target_core: TargetCore,
@@ -99,6 +103,7 @@ impl Default for SavedSettings {
     fn default() -> Self {
         let converter = HostTools::default_converter().unwrap_or_default();
         let collection = HostTools::auto_detect_collection().unwrap_or_default();
+        let win3x_collection = HostTools::auto_detect_win3x_collection().unwrap_or_default();
         let dosassets = if HostTools::msdos71_boot_image(&HostTools::managed_dosassets_root().to_string_lossy()).is_some() {
             HostTools::managed_dosassets_root().to_string_lossy().to_string()
         } else {
@@ -116,8 +121,12 @@ impl Default for SavedSettings {
             AiAnsiProvider::Off
         };
         Self {
+            collection_mode: CollectionMode::ExoDos,
             converter,
             collection,
+            win3x_collection,
+            win3x_stream_vhd_mb: 0,
+            win3x_resume_build: false,
             dosassets,
             output: HostTools::default_output_dir(),
             target_core: TargetCore::MisterAO486,
@@ -212,6 +221,7 @@ pub struct PackModel {
     pub curated_counts: HashMap<CuratedListFilter, usize>,
     pub total_cd_games: usize,
     pub selection: HashSet<String>,
+    pub saved_selection_by_mode: HashMap<CollectionMode, HashSet<String>>,
     pub filter_dirty: bool,
 
     // UI popovers & modals
@@ -274,6 +284,11 @@ impl PackModel {
                 settings.collection = col;
             }
         }
+        if settings.win3x_collection.is_empty() {
+            if let Some(col) = HostTools::auto_detect_win3x_collection() {
+                settings.win3x_collection = col;
+            }
+        }
         if settings.output.is_empty() {
             settings.output = HostTools::default_output_dir();
         }
@@ -296,6 +311,7 @@ impl PackModel {
             curated_counts: HashMap::new(),
             total_cd_games: 0,
             selection: HashSet::new(),
+            saved_selection_by_mode: HashMap::new(),
             filter_dirty: true,
             show_genres_popover: false,
             genre_search: String::new(),
@@ -384,9 +400,60 @@ impl PackModel {
         self.ai_cached_slugs = slugs;
     }
 
+    pub fn is_win3x_mode(&self) -> bool {
+        self.settings.collection_mode == CollectionMode::ExoWin3x
+    }
+
+    pub fn active_collection_path(&self) -> String {
+        if self.is_win3x_mode() {
+            HostTools::normalize_win3x_collection_root(&self.settings.win3x_collection)
+        } else {
+            HostTools::normalize_collection_root(&self.settings.collection)
+        }
+    }
+
+    pub fn switch_collection_mode(&mut self, new_mode: CollectionMode) {
+        if self.settings.collection_mode == new_mode || self.running {
+            return;
+        }
+        let prev_sel = std::mem::take(&mut self.selection);
+        self.saved_selection_by_mode
+            .insert(self.settings.collection_mode, prev_sel);
+        self.settings.collection_mode = new_mode;
+        self.query.clear();
+        self.show_selected_only = false;
+        self.curated_filter = CuratedListFilter::All;
+        self.cd_filter = CdFilterMode::All;
+        self.selected_genres.clear();
+        self.selected_years.clear();
+        self.pack_name.clear();
+        self.previewed_game = None;
+        self.previewed_game_title = None;
+        self.preview_art_tex = None;
+        self.preview_meta_tex = None;
+        self.preview_box_tex = None;
+        self.preview_box_path = None;
+        self.preview_box_loading_path = None;
+        self.preview_error = None;
+        self.build_outcome = BuildOutcome::Idle;
+        self.copy_status = None;
+        self.selection = self
+            .saved_selection_by_mode
+            .remove(&new_mode)
+            .unwrap_or_default();
+        self.save_settings();
+        self.reload_catalog();
+        self.refresh_environment();
+    }
+
     pub fn reload_catalog(&mut self) {
-        let csv_path = Path::new(&self.settings.converter).join("data/eXoDOSv6.csv");
-        self.games = load_catalog(&csv_path);
+        let mode = self.settings.collection_mode;
+        let csv_path = Path::new(&self.settings.converter)
+            .join("data")
+            .join(mode.csv_filename());
+        self.games = load_catalog_with_meta(&csv_path, mode.metadata_tsv_filename());
+        let valid_titles: HashSet<&str> = self.games.iter().map(|g| g.title.as_str()).collect();
+        self.selection.retain(|t| valid_titles.contains(t.as_str()));
         self.catalog_note = if self.games.is_empty() {
             "Catalog not loaded".to_string()
         } else {
@@ -629,6 +696,61 @@ impl PackModel {
         }
     }
 
+    pub fn apply_win3x_starter_pack(&mut self, preset: Win3xStarterPackPreset) {
+        self.selection.clear();
+        let picks: Vec<String> = match preset {
+            Win3xStarterPackPreset::Win31Classics10 => {
+                let targets: HashSet<&str> = [
+                    "chch3x", "comixzon", "myst", "simc2k", "simtow", "civwin", "jezzball",
+                    "skifree", "3dup", "rodent", "castwind", "cstime",
+                ]
+                .into_iter()
+                .collect();
+                let mut exact: Vec<String> = self
+                    .games
+                    .iter()
+                    .filter(|g| targets.contains(g.search_dosname_lower.as_str()))
+                    .map(|g| g.title.clone())
+                    .take(10)
+                    .collect();
+                if exact.len() < 5 {
+                    let mut ranked: Vec<&Game> = self.games.iter().collect();
+                    ranked.sort_by_key(|g| g.community_rank.unwrap_or(usize::MAX));
+                    exact = ranked.into_iter().take(10).map(|g| g.title.clone()).collect();
+                }
+                exact
+            }
+            Win3xStarterPackPreset::CdShowcase => {
+                let mut cds: Vec<&Game> = self.games.iter().filter(|g| g.has_cd).collect();
+                cds.sort_by_key(|g| g.community_rank.unwrap_or(usize::MAX));
+                cds.into_iter().take(10).map(|g| g.title.clone()).collect()
+            }
+            Win3xStarterPackPreset::Top25Win3x => {
+                let mut ranked: Vec<&Game> = self
+                    .games
+                    .iter()
+                    .filter(|g| g.community_rank.is_some())
+                    .collect();
+                ranked.sort_by_key(|g| g.community_rank.unwrap_or(usize::MAX));
+                ranked.into_iter().take(25).map(|g| g.title.clone()).collect()
+            }
+            Win3xStarterPackPreset::Top100Verified => {
+                let mut top: Vec<&Game> = self.games.iter().filter(|g| g.in_top300_pack).collect();
+                top.sort_by_key(|g| g.community_rank.unwrap_or(usize::MAX));
+                top.into_iter().map(|g| g.title.clone()).collect()
+            }
+        };
+        for t in picks {
+            self.selection.insert(t);
+        }
+        self.pack_name = preset.pack_name().to_string();
+        if self.settings.generate_readme_ans {
+            if let Some(first) = self.selected_games().first().cloned().cloned() {
+                self.load_ansi_preview(&first, false, false, false);
+            }
+        }
+    }
+
     pub fn effective_pack_name(&self) -> String {
         let trimmed = self.pack_name.trim();
         if !trimmed.is_empty() {
@@ -639,7 +761,11 @@ impl PackModel {
                 return split_title_and_year(only).0;
             }
         }
-        "DOS Pack".to_string()
+        if self.is_win3x_mode() {
+            "eXoWin3x Pack".to_string()
+        } else {
+            "DOS Pack".to_string()
+        }
     }
 
     pub fn sanitized_output_name(&self) -> String {
@@ -667,7 +793,8 @@ impl PackModel {
         let out_disp = HostTools::display_path(&self.settings.output);
         let folder = self.sanitized_output_name();
         let sep = if cfg!(target_os = "windows") { "\\" } else { "/" };
-        format!("{out_disp}{sep}ao486{sep}{folder}{sep}{folder}.vhd")
+        let sub = if self.is_win3x_mode() { "exowin3x" } else { "ao486" };
+        format!("{out_disp}{sep}{sub}{sep}{folder}{sep}{folder}.vhd")
     }
 
     pub fn can_auto_generate_ai_ansi(&self) -> bool {
@@ -692,96 +819,134 @@ impl PackModel {
 
     pub fn refresh_environment(&mut self) {
         let mut items = Vec::new();
+        let is_w3x = self.is_win3x_mode();
+        let mut w3x_needs_qemu = false;
 
-        // 1. eXoDOS collection
-        let norm_col = HostTools::normalize_collection_root(&self.settings.collection);
-        let exo_path = Path::new(&norm_col).join("eXo").join("eXoDOS");
-        let col_ok = !norm_col.is_empty() && exo_path.is_dir();
-        items.push(PreflightItem {
-            id: "collection",
-            title: "eXoDOS folder",
-            ok: col_ok,
-            detail: if col_ok {
-                HostTools::display_path(&norm_col)
-            } else {
-                "Choose your main eXoDOS folder (containing eXo\\eXoDOS).".to_string()
-            },
-            technical_detail: if col_ok {
-                Some(exo_path.to_string_lossy().to_string())
-            } else {
-                None
-            },
-        });
+        if is_w3x {
+            // 1. eXoWin3x collection
+            let norm_col = HostTools::normalize_win3x_collection_root(&self.settings.win3x_collection);
+            let zips_opt = HostTools::win3x_collection_zips_dir(&self.settings.win3x_collection);
+            let col_ok = !norm_col.is_empty() && zips_opt.is_some();
+            items.push(PreflightItem {
+                id: "win3xCollection",
+                title: "eXoWin3x folder",
+                ok: col_ok,
+                detail: if col_ok {
+                    HostTools::display_path(&norm_col)
+                } else {
+                    "Choose your main eXoWin3x folder (containing eXo\\eXoWin3x).".to_string()
+                },
+                technical_detail: zips_opt,
+            });
 
-        // 2. DOS boot media
-        match self.settings.dos_base {
-            DosBase::MsDos71 => {
-                if let Some(img) = HostTools::msdos71_boot_image(&self.settings.dosassets) {
-                    let fname = Path::new(&img)
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("Boot.img")
-                        .to_string();
-                    items.push(PreflightItem {
-                        id: "dos",
-                        title: "DOS 7.1 boot disk",
-                        ok: true,
-                        detail: fname,
-                        technical_detail: Some(HostTools::display_path(&img)),
-                    });
+            // 2. MS-DOS 7.1 W3XSTART base
+            let (boot_ok, boot_detail, boot_tech) =
+                HostTools::win3x_boot_base_status(&self.settings.dosassets, &self.settings.converter);
+            w3x_needs_qemu = boot_detail.contains("Boot.img");
+            items.push(PreflightItem {
+                id: "dos",
+                title: "MS-DOS 7.1 W3XSTART base",
+                ok: boot_ok,
+                detail: boot_detail,
+                technical_detail: boot_tech,
+            });
+        } else {
+            // 1. eXoDOS collection
+            let norm_col = HostTools::normalize_collection_root(&self.settings.collection);
+            let exo_path = Path::new(&norm_col).join("eXo").join("eXoDOS");
+            let col_ok = !norm_col.is_empty() && exo_path.is_dir();
+            items.push(PreflightItem {
+                id: "collection",
+                title: "eXoDOS folder",
+                ok: col_ok,
+                detail: if col_ok {
+                    HostTools::display_path(&norm_col)
                 } else {
-                    items.push(PreflightItem {
-                        id: "dos",
-                        title: "DOS 7.1 boot disk",
-                        ok: false,
-                        detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).".to_string(),
-                        technical_detail: None,
-                    });
+                    "Choose your main eXoDOS folder (containing eXo\\eXoDOS).".to_string()
+                },
+                technical_detail: if col_ok {
+                    Some(exo_path.to_string_lossy().to_string())
+                } else {
+                    None
+                },
+            });
+
+            // 2. DOS boot media
+            match self.settings.dos_base {
+                DosBase::MsDos71 => {
+                    if let Some(img) = HostTools::msdos71_boot_image(&self.settings.dosassets) {
+                        let fname = Path::new(&img)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Boot.img")
+                            .to_string();
+                        items.push(PreflightItem {
+                            id: "dos",
+                            title: "DOS 7.1 boot disk",
+                            ok: true,
+                            detail: fname,
+                            technical_detail: Some(HostTools::display_path(&img)),
+                        });
+                    } else {
+                        items.push(PreflightItem {
+                            id: "dos",
+                            title: "DOS 7.1 boot disk",
+                            ok: false,
+                            detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).".to_string(),
+                            technical_detail: None,
+                        });
+                    }
                 }
-            }
-            DosBase::FreeDos => {
-                if let Some(fd) = HostTools::freedos_assets_root(&self.settings.dosassets) {
-                    items.push(PreflightItem {
-                        id: "dos",
-                        title: "FreeDOS boot files",
-                        ok: true,
-                        detail: "Built-in FreeDOS ready (no floppy needed)".to_string(),
-                        technical_detail: Some(HostTools::display_path(&fd)),
-                    });
-                } else {
-                    items.push(PreflightItem {
-                        id: "dos",
-                        title: "FreeDOS boot files",
-                        ok: false,
-                        detail: "Choose a folder containing freedos/KERNEL.SYS.".to_string(),
-                        technical_detail: None,
-                    });
+                DosBase::FreeDos => {
+                    if let Some(fd) = HostTools::freedos_assets_root(&self.settings.dosassets) {
+                        items.push(PreflightItem {
+                            id: "dos",
+                            title: "FreeDOS boot files",
+                            ok: true,
+                            detail: "Built-in FreeDOS ready (no floppy needed)".to_string(),
+                            technical_detail: Some(HostTools::display_path(&fd)),
+                        });
+                    } else {
+                        items.push(PreflightItem {
+                            id: "dos",
+                            title: "FreeDOS boot files",
+                            ok: false,
+                            detail: "Choose a folder containing freedos/KERNEL.SYS.".to_string(),
+                            technical_detail: None,
+                        });
+                    }
                 }
-            }
-            DosBase::MsDos622 => {
-                if let Some((root, cnt)) = HostTools::msdos622_boot_image(&self.settings.dosassets) {
-                    items.push(PreflightItem {
-                        id: "dos",
-                        title: "MS-DOS 6.22 install disks",
-                        ok: true,
-                        detail: format!("{cnt} disk image(s) found (FAT16 · <= 1.9 GB)"),
-                        technical_detail: Some(HostTools::display_path(&root)),
-                    });
-                } else {
-                    items.push(PreflightItem {
-                        id: "dos",
-                        title: "MS-DOS 6.22 install disks",
-                        ok: false,
-                        detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files.".to_string(),
-                        technical_detail: None,
-                    });
+                DosBase::MsDos622 => {
+                    if let Some((root, cnt)) = HostTools::msdos622_boot_image(&self.settings.dosassets) {
+                        items.push(PreflightItem {
+                            id: "dos",
+                            title: "MS-DOS 6.22 install disks",
+                            ok: true,
+                            detail: format!("{cnt} disk image(s) found (FAT16 · <= 1.9 GB)"),
+                            technical_detail: Some(HostTools::display_path(&root)),
+                        });
+                    } else {
+                        items.push(PreflightItem {
+                            id: "dos",
+                            title: "MS-DOS 6.22 install disks",
+                            ok: false,
+                            detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files.".to_string(),
+                            technical_detail: None,
+                        });
+                    }
                 }
             }
         }
 
         // 3. Python + Disk tools
         let py = HostTools::find_python();
-        let req_tools = HostTools::required_tools(self.settings.dos_base);
+        let req_tools: &[&str] = if is_w3x && !w3x_needs_qemu {
+            &["mformat", "mcopy", "mmd", "mattrib"]
+        } else if is_w3x {
+            HostTools::required_tools(DosBase::MsDos71)
+        } else {
+            HostTools::required_tools(self.settings.dos_base)
+        };
         let missing: Vec<&str> = req_tools
             .iter()
             .copied()
@@ -809,7 +974,11 @@ impl PackModel {
         let conv_ok = !self.settings.converter.is_empty()
             && Path::new(&self.settings.converter)
                 .join("packcli/__main__.py")
-                .is_file();
+                .is_file()
+            && (!is_w3x
+                || Path::new(&self.settings.converter)
+                    .join("scripts/win3x_pack_builder.py")
+                    .is_file());
         items.push(PreflightItem {
             id: "converter",
             title: "ExoDOSConverter engine",
@@ -857,7 +1026,8 @@ impl PackModel {
         if open_modal {
             self.show_preview_modal = true;
         }
-        let cache_key = format!("{}|{}", game.title, self.settings.collection);
+        let active_col = self.active_collection_path();
+        let cache_key = format!("{}|{}|{}", self.settings.collection_mode.raw(), game.title, active_col);
         if !ai_enhance && !clear_ai_cache {
             if let Some(cached) = self.preview_cache.get(&cache_key) {
                 self.previewed_game_title = Some(cached.title.clone());
@@ -910,7 +1080,8 @@ impl PackModel {
         self.preview_error = None;
 
         let conv_dir = self.settings.converter.clone();
-        let col_root = HostTools::normalize_collection_root(&self.settings.collection);
+        let col_root = active_col;
+        let platform_arg = self.settings.collection_mode.platform_arg().to_string();
         let title_arg = game.title.clone();
         let dosname_arg = game.dosname.clone();
         let year_arg = game.year.clone().unwrap_or_default();
@@ -941,6 +1112,8 @@ impl PackModel {
                 .arg(&dosname_arg)
                 .arg("--collection")
                 .arg(&col_root)
+                .arg("--platform")
+                .arg(&platform_arg)
                 .arg("--year")
                 .arg(&year_arg)
                 .arg("--genres")
@@ -1060,26 +1233,36 @@ impl PackModel {
             return;
         };
 
+        let is_w3x = self.is_win3x_mode();
         let picked_games: Vec<Game> = self.selected_games().into_iter().cloned().collect();
         let pack_name = self.effective_pack_name();
-        let launcher = if picked_games.len() == 1
+        let launcher = if !is_w3x
+            && picked_games.len() == 1
             && self.settings.single_game_launch_mode == SingleGameLaunchMode::Direct
         {
             "auto"
         } else {
             "mymenu"
         };
-        let build_dosassets = match self.settings.dos_base {
-            DosBase::FreeDos => HostTools::freedos_assets_root(&self.settings.dosassets)
-                .unwrap_or_else(|| self.settings.dosassets.clone()),
-            DosBase::MsDos622 => HostTools::msdos622_boot_image(&self.settings.dosassets)
-                .map(|(r, _)| r)
-                .unwrap_or_else(|| self.settings.dosassets.clone()),
-            DosBase::MsDos71 => {
-                if !self.settings.dosassets.trim().is_empty() {
-                    self.settings.dosassets.clone()
-                } else {
-                    HostTools::managed_dosassets_root().to_string_lossy().to_string()
+        let build_dosassets = if is_w3x {
+            if !self.settings.dosassets.trim().is_empty() {
+                self.settings.dosassets.clone()
+            } else {
+                HostTools::managed_dosassets_root().to_string_lossy().to_string()
+            }
+        } else {
+            match self.settings.dos_base {
+                DosBase::FreeDos => HostTools::freedos_assets_root(&self.settings.dosassets)
+                    .unwrap_or_else(|| self.settings.dosassets.clone()),
+                DosBase::MsDos622 => HostTools::msdos622_boot_image(&self.settings.dosassets)
+                    .map(|(r, _)| r)
+                    .unwrap_or_else(|| self.settings.dosassets.clone()),
+                DosBase::MsDos71 => {
+                    if !self.settings.dosassets.trim().is_empty() {
+                        self.settings.dosassets.clone()
+                    } else {
+                        HostTools::managed_dosassets_root().to_string_lossy().to_string()
+                    }
                 }
             }
         };
@@ -1101,21 +1284,30 @@ impl PackModel {
         self.cancel_flag.store(false, Ordering::SeqCst);
         self.build_outcome = BuildOutcome::Running("Preparing pack build…".to_string());
 
-        let header = format!(
-            "Pack: {} ({} {})\nTarget: {}\nMode: {}\n{} · {} · ~{}% free space\n\n",
-            pack_name,
-            picked_games.len(),
-            if picked_games.len() == 1 { "game" } else { "games" },
-            self.settings.target_core.title(),
-            if launcher == "auto" {
-                "Direct boot (keeps sound menu)"
-            } else {
-                "MyMenu multi-game launcher"
-            },
-            self.settings.dos_base.short_label(),
-            self.settings.audio_mode.short_label(),
-            self.settings.save_buffer_percent,
-        );
+        let header = if is_w3x {
+            format!(
+                "Pack: {} ({} {})\nTarget: MiSTer FPGA — eXoWin3x / z486 (S3 Vision864 + SB16)\nMode: Windows 3.1 FAT32 VHD (MS-DOS 7.1 W3XSTART + MyMenu)\n\n",
+                pack_name,
+                picked_games.len(),
+                if picked_games.len() == 1 { "game" } else { "games" },
+            )
+        } else {
+            format!(
+                "Pack: {} ({} {})\nTarget: {}\nMode: {}\n{} · {} · ~{}% free space\n\n",
+                pack_name,
+                picked_games.len(),
+                if picked_games.len() == 1 { "game" } else { "games" },
+                self.settings.target_core.title(),
+                if launcher == "auto" {
+                    "Direct boot (keeps sound menu)"
+                } else {
+                    "MyMenu multi-game launcher"
+                },
+                self.settings.dos_base.short_label(),
+                self.settings.audio_mode.short_label(),
+                self.settings.save_buffer_percent,
+            )
+        };
         self.log.push_str(&header);
 
         let do_ai_batch = self.settings.generate_readme_ans
@@ -1123,7 +1315,10 @@ impl PackModel {
             && self.can_auto_generate_ai_ansi();
         let regen_ai = self.settings.regenerate_existing_ai_ansi_on_build;
         let conv_dir = self.settings.converter.clone();
-        let col_root = HostTools::normalize_collection_root(&self.settings.collection);
+        let col_root = self.active_collection_path();
+        let dos_col_root = HostTools::normalize_collection_root(&self.settings.collection);
+        let w3x_col_root = HostTools::normalize_win3x_collection_root(&self.settings.win3x_collection);
+        let platform_arg = self.settings.collection_mode.platform_arg().to_string();
         let out_dir = self.settings.output.clone();
         let dosforge_src = HostTools::dosforge_source();
         let ai_provider = self.settings.ai_ansi_provider;
@@ -1187,6 +1382,8 @@ impl PackModel {
                             "4",
                             "--collection",
                             &col_root,
+                            "--platform",
+                            &platform_arg,
                             "--ai-provider",
                             ai_provider.raw(),
                             "--ai-api-key",
@@ -1305,7 +1502,8 @@ impl PackModel {
                 .env("PATH", HostTools::path_environment())
                 .env("PYTHONPATH", &pythonpath)
                 .env("MISTER_DOSFORGE_SRC", &dosforge_src)
-                .env("EXODOS_COLLECTION", &col_root)
+                .env("EXODOS_COLLECTION", &dos_col_root)
+                .env("EXOWIN3X_COLLECTION", &w3x_col_root)
                 .env("DOSFORGE_DOSASSETS_DIR", &build_dosassets)
                 .env("MISTER_PACK_OUT", &out_dir)
                 .stdout(Stdio::piped())
@@ -1348,6 +1546,16 @@ impl PackModel {
 
                             if line.contains("Loading metadatas") {
                                 let _ = tx.send(BgEvent::BuildPhase("Loading eXoDOS metadata…".to_string()));
+                            } else if line.contains("Preparing MS-DOS 7.1 W3XSTART") {
+                                let _ = tx.send(BgEvent::BuildPhase("Preparing MS-DOS 7.1 W3XSTART boot base…".to_string()));
+                            } else if line.contains("] Staging ") || line.contains("] Reusing staged ") || line.contains("[BATCH FLUSH]") {
+                                let _ = tx.send(BgEvent::BuildPhase(trimmed.to_string()));
+                            } else if line.contains("Generating MyMenu 80x25 ANSI") {
+                                let _ = tx.send(BgEvent::BuildPhase("Generating MyMenu 80x25 ANSI art & metadata…".to_string()));
+                            } else if line.contains("Creating ") && line.contains("FAT32 VHD") {
+                                let _ = tx.send(BgEvent::BuildPhase("Creating MS-DOS 7.1 + Windows 3.1 FAT32 VHD…".to_string()));
+                            } else if line.contains("Finalizing streaming FAT32 VHD") {
+                                let _ = tx.send(BgEvent::BuildPhase("Finalizing streaming FAT32 VHD…".to_string()));
                             } else if line.contains("starting conversion") {
                                 let _ = tx.send(BgEvent::BuildPhase("Converting game files and launch scripts…".to_string()));
                             } else if line.contains("Assembling MyMenu") {
@@ -1455,13 +1663,13 @@ impl PackModel {
         dosassets: &str,
     ) -> String {
         let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        let is_w3x = self.is_win3x_mode();
+        let active_col = self.active_collection_path();
         let mut lines = vec![
             "# eXoDOS Toolkit recipe.".to_string(),
             format!("name: {}", q(name)),
-            format!(
-                "collection: {}",
-                q(&HostTools::normalize_collection_root(&self.settings.collection))
-            ),
+            format!("collection_type: {}", self.settings.collection_mode.raw()),
+            format!("collection: {}", q(&active_col)),
             format!("output: {}", q(&self.settings.output)),
             format!("dosassets: {}", q(dosassets)),
             "games:".to_string(),
@@ -1469,22 +1677,40 @@ impl PackModel {
         for g in games {
             lines.push(format!("  - {}", q(&g.title)));
         }
-        let include_qemm = self.settings.include_qemm
+        let include_qemm = !is_w3x
+            && self.settings.include_qemm
             && self.settings.target_core.supports_386_memory_managers();
         lines.extend([
             "options:".to_string(),
             format!("  launcher: {launcher}"),
-            format!("  target: {}", self.settings.target_core.recipe_target()),
-            format!("  audio: {}", self.settings.audio_mode.raw()),
+            format!(
+                "  target: {}",
+                if is_w3x {
+                    "mister"
+                } else {
+                    self.settings.target_core.recipe_target()
+                }
+            ),
+            format!(
+                "  audio: {}",
+                if is_w3x { "sb" } else { self.settings.audio_mode.raw() }
+            ),
             format!(
                 "  prefer_gus: {}",
-                if self.settings.audio_mode == AudioMode::Gus {
+                if !is_w3x && self.settings.audio_mode == AudioMode::Gus {
                     "true"
                 } else {
                     "false"
                 }
             ),
-            format!("  dos: {}", self.settings.dos_base.raw()),
+            format!(
+                "  dos: {}",
+                if is_w3x {
+                    "msdos71"
+                } else {
+                    self.settings.dos_base.raw()
+                }
+            ),
             format!("  include_qemm: {}", if include_qemm { "true" } else { "false" }),
             format!(
                 "  generate_readme_ans: {}",
@@ -1512,6 +1738,13 @@ impl PackModel {
             ),
             format!("  save_buffer_percent: {}", self.settings.save_buffer_percent),
         ]);
+        if is_w3x {
+            lines.push(format!("  win3x_stream_vhd_mb: {}", self.settings.win3x_stream_vhd_mb));
+            lines.push(format!(
+                "  win3x_resume: {}",
+                if self.settings.win3x_resume_build { "true" } else { "false" }
+            ));
+        }
         lines.join("\n") + "\n"
     }
 
@@ -1591,7 +1824,12 @@ impl PackModel {
                         self.ai_cached_slugs.insert(slug);
                     }
                     if let (Some(art_img), Some(meta_img)) = (art, meta) {
-                        let key = format!("{}|{}", title, self.settings.collection);
+                        let key = format!(
+                            "{}|{}|{}",
+                            self.settings.collection_mode.raw(),
+                            title,
+                            self.active_collection_path()
+                        );
                         self.preview_art_tex = Some(ctx.load_texture(
                             "ansi_art",
                             art_img.clone(),
@@ -1634,9 +1872,10 @@ impl PackModel {
                     if cancelled {
                         self.build_outcome = BuildOutcome::Cancelled;
                     } else if exit_code == 0 {
+                        let sub = if self.is_win3x_mode() { "exowin3x" } else { "ao486" };
                         let resolved_dir = pack_dir.unwrap_or_else(|| {
                             Path::new(&self.settings.output)
-                                .join("ao486")
+                                .join(sub)
                                 .join(self.sanitized_output_name())
                                 .to_string_lossy()
                                 .to_string()
@@ -1664,7 +1903,12 @@ impl PackModel {
         // Upload cached ANSI textures if we switched to a cached game
         if self.preview_art_tex.is_none() && !self.preview_loading {
             if let Some(g) = &self.previewed_game {
-                let key = format!("{}|{}", g.title, self.settings.collection);
+                let key = format!(
+                    "{}|{}|{}",
+                    self.settings.collection_mode.raw(),
+                    g.title,
+                    self.active_collection_path()
+                );
                 if let Some(cached) = self.preview_cache.get(&key) {
                     self.preview_art_tex = Some(ctx.load_texture(
                         "ansi_art",

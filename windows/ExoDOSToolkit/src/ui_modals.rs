@@ -224,9 +224,9 @@ fn draw_setup_wizard_modal(ctx: &egui::Context, model: &mut PackModel) {
                                 }
                             }
                             3 => {
-                                ui.label(RichText::new("Step 4: eXoDOS & Pack Output Folders").size(16.0).strong());
+                                ui.label(RichText::new("Step 4: Collection & Pack Output Folders").size(16.0).strong());
                                 ui.label(
-                                    RichText::new("Point to your eXoDOS v6 drive/folder and pick where finished DOS VHD packs should be saved.")
+                                    RichText::new("Point to your eXoDOS v6 and/or eXoWin3x folders and pick where finished VHD packs should be saved.")
                                         .size(12.0)
                                         .color(theme::TEXT_SECONDARY),
                                 );
@@ -239,6 +239,19 @@ fn draw_setup_wizard_modal(ctx: &egui::Context, model: &mut PackModel) {
                                             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                                 model.settings.collection =
                                                     HostTools::normalize_collection_root(&dir.to_string_lossy());
+                                                model.save_settings();
+                                                model.refresh_environment();
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(10.0);
+                                    ui.label(RichText::new("eXoWin3x Folder (Optional)").strong());
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::TextEdit::singleline(&mut model.settings.win3x_collection).desired_width(360.0));
+                                        if ui.button("Choose…").clicked() {
+                                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                                model.settings.win3x_collection =
+                                                    HostTools::normalize_win3x_collection_root(&dir.to_string_lossy());
                                                 model.save_settings();
                                                 model.refresh_environment();
                                             }
@@ -550,6 +563,22 @@ fn draw_settings_modal(ctx: &egui::Context, model: &mut PackModel) {
                                 if ui.button("Choose…").clicked() {
                                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                                         model.settings.collection = HostTools::normalize_collection_root(&d.to_string_lossy());
+                                        changed = true;
+                                        refresh = true;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label(RichText::new("eXoWin3x folder").color(theme::TEXT_SECONDARY));
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::TextEdit::singleline(&mut model.settings.win3x_collection).desired_width(320.0)).changed() {
+                                    changed = true;
+                                    refresh = true;
+                                }
+                                if ui.button("Choose…").clicked() {
+                                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                        model.settings.win3x_collection = HostTools::normalize_win3x_collection_root(&d.to_string_lossy());
                                         changed = true;
                                         refresh = true;
                                     }

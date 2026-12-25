@@ -113,9 +113,9 @@ struct MetaEntry {
     playlists: HashSet<String>,
 }
 
-fn load_metadata(csv_path: &Path) -> HashMap<String, MetaEntry> {
+fn load_metadata(csv_path: &Path, tsv_name: &str) -> HashMap<String, MetaEntry> {
     let mut map = HashMap::with_capacity(8000);
-    let meta_path = csv_path.with_file_name("eXoDOSv6_metadata.tsv");
+    let meta_path = csv_path.with_file_name(tsv_name);
     let Ok(text) = fs::read_to_string(&meta_path) else {
         return map;
     };
@@ -170,12 +170,17 @@ fn load_metadata(csv_path: &Path) -> HashMap<String, MetaEntry> {
     map
 }
 
+#[allow(dead_code)]
 pub fn load_catalog(csv_path: &Path) -> Vec<Game> {
+    load_catalog_with_meta(csv_path, "eXoDOSv6_metadata.tsv")
+}
+
+pub fn load_catalog_with_meta(csv_path: &Path, metadata_tsv_name: &str) -> Vec<Game> {
     let Ok(bytes) = fs::read(csv_path) else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&bytes);
-    let meta = load_metadata(csv_path);
+    let meta = load_metadata(csv_path, metadata_tsv_name);
     let mut games = Vec::with_capacity(8000);
     let mut seen: HashSet<String> = HashSet::with_capacity(8000);
 
@@ -211,6 +216,129 @@ pub fn load_catalog(csv_path: &Path) -> Vec<Game> {
 // ============================================================================
 // Enums matching macOS SwiftUI app 1:1
 // ============================================================================
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CollectionMode {
+    #[default]
+    #[serde(rename = "exodos")]
+    ExoDos,
+    #[serde(rename = "exowin3x")]
+    ExoWin3x,
+}
+
+impl CollectionMode {
+    pub fn raw(self) -> &'static str {
+        match self {
+            Self::ExoDos => "exodos",
+            Self::ExoWin3x => "exowin3x",
+        }
+    }
+
+    pub fn csv_filename(self) -> &'static str {
+        match self {
+            Self::ExoDos => "eXoDOSv6.csv",
+            Self::ExoWin3x => "eXoWin3xv2.csv",
+        }
+    }
+
+    pub fn metadata_tsv_filename(self) -> &'static str {
+        match self {
+            Self::ExoDos => "eXoDOSv6_metadata.tsv",
+            Self::ExoWin3x => "eXoWin3xv2_metadata.tsv",
+        }
+    }
+
+    pub fn platform_arg(self) -> &'static str {
+        match self {
+            Self::ExoDos => "dos",
+            Self::ExoWin3x => "win3x",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Win3xStarterPackPreset {
+    Win31Classics10,
+    CdShowcase,
+    Top25Win3x,
+    Top100Verified,
+}
+
+impl Win3xStarterPackPreset {
+    pub const ALL: [Win3xStarterPackPreset; 4] = [
+        Self::Win31Classics10,
+        Self::CdShowcase,
+        Self::Top25Win3x,
+        Self::Top100Verified,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Win31Classics10 => "Win3.1 Classics (10)",
+            Self::CdShowcase => "CD-ROM Showcase (10)",
+            Self::Top25Win3x => "Top 25 Win3.1",
+            Self::Top100Verified => "Top 100 Verified",
+        }
+    }
+
+    pub fn pack_name(self) -> &'static str {
+        match self {
+            Self::Win31Classics10 => "Win3x_Classics_10",
+            Self::CdShowcase => "Win3x_CD_Showcase",
+            Self::Top25Win3x => "Win3x_Top_25",
+            Self::Top100Verified => "eXoWin3x_Top100",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Win3xStreamVhdSize {
+    Auto,
+    Gb4,
+    Gb8,
+    Gb16,
+    Gb24,
+}
+
+impl Win3xStreamVhdSize {
+    pub const ALL: [Win3xStreamVhdSize; 5] = [
+        Self::Auto,
+        Self::Gb4,
+        Self::Gb8,
+        Self::Gb16,
+        Self::Gb24,
+    ];
+
+    pub fn mb(self) -> u32 {
+        match self {
+            Self::Auto => 0,
+            Self::Gb4 => 4096,
+            Self::Gb8 => 8192,
+            Self::Gb16 => 16384,
+            Self::Gb24 => 24576,
+        }
+    }
+
+    pub fn from_mb(mb: u32) -> Self {
+        match mb {
+            4096 => Self::Gb4,
+            8192 => Self::Gb8,
+            16384 => Self::Gb16,
+            24576 => Self::Gb24,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto-size Standard VHD (Recommended)",
+            Self::Gb4 => "4 GB Streaming FAT32 VHD",
+            Self::Gb8 => "8 GB Streaming FAT32 VHD",
+            Self::Gb16 => "16 GB Streaming FAT32 VHD",
+            Self::Gb24 => "24 GB Streaming FAT32 VHD (Full Collection)",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TargetCore {
@@ -1041,6 +1169,169 @@ impl HostTools {
         None
     }
 
+    pub fn normalize_win3x_collection_root(raw: &str) -> String {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let p = PathBuf::from(trimmed);
+        let has_w3x = |dir: &Path| {
+            dir.join("eXo").join("eXoWin3x").is_dir() || dir.join("eXo").join("eXoWin3X").is_dir()
+        };
+        if has_w3x(&p) {
+            return p.to_string_lossy().to_string();
+        }
+        if let Some(parent) = p.parent() {
+            if has_w3x(parent) {
+                return parent.to_string_lossy().to_string();
+            }
+            if let Some(grand) = parent.parent() {
+                if has_w3x(grand) {
+                    return grand.to_string_lossy().to_string();
+                }
+            }
+        }
+        trimmed.to_string()
+    }
+
+    pub fn win3x_collection_zips_dir(raw: &str) -> Option<String> {
+        let norm = Self::normalize_win3x_collection_root(raw);
+        if norm.is_empty() {
+            return None;
+        }
+        let p = PathBuf::from(&norm);
+        for sub in ["eXoWin3x", "eXoWin3X"] {
+            let full = p.join("eXo").join(sub);
+            if full.is_dir() {
+                return Some(full.to_string_lossy().to_string());
+            }
+        }
+        None
+    }
+
+    pub fn auto_detect_win3x_collection() -> Option<String> {
+        #[cfg(target_os = "windows")]
+        {
+            for letter in b'C'..=b'Z' {
+                let drive = format!("{}:\\", letter as char);
+                for sub in ["eXoWin3x", "eXoWin3X", "Games\\eXoWin3x", ""] {
+                    let cand = if sub.is_empty() {
+                        PathBuf::from(&drive)
+                    } else {
+                        PathBuf::from(&drive).join(sub)
+                    };
+                    if Self::win3x_collection_zips_dir(&cand.to_string_lossy()).is_some() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(entries) = fs::read_dir("/Volumes") {
+                for entry in entries.flatten() {
+                    let vol = entry.path();
+                    for sub in ["eXoWin3x", "eXoWin3X", ""] {
+                        let cand = if sub.is_empty() { vol.clone() } else { vol.join(sub) };
+                        if Self::win3x_collection_zips_dir(&cand.to_string_lossy()).is_some() {
+                            return Some(cand.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let home_cand = Self::home_dir().join("eXoWin3x");
+        if Self::win3x_collection_zips_dir(&home_cand.to_string_lossy()).is_some() {
+            return Some(home_cand.to_string_lossy().to_string());
+        }
+        None
+    }
+
+    pub fn win3x_cache_dir() -> PathBuf {
+        #[cfg(target_os = "macos")]
+        {
+            Self::home_dir().join("Library/Caches/eXoDOS Toolkit/win3x")
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Self::app_data_dir().join("win3x")
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            Self::home_dir().join(".cache/exodos-toolkit/win3x")
+        }
+    }
+
+    pub fn win3x_boot_base_status(dosassets: &str, converter: &str) -> (bool, String, Option<String>) {
+        let mut base_dirs: Vec<PathBuf> = vec![Self::win3x_cache_dir().join("dos71_base")];
+        if !dosassets.trim().is_empty() {
+            let da = PathBuf::from(dosassets.trim());
+            base_dirs.push(da.join("dos71_base"));
+            base_dirs.push(da.join("win3x_base"));
+            base_dirs.push(da);
+        }
+        base_dirs.push(Self::managed_dosassets_root().join("dos71_base"));
+
+        for cand in base_dirs {
+            if cand.join("mbr.bin").is_file()
+                && cand.join("vbr0.bin").is_file()
+                && cand.join("vbr2.bin").is_file()
+                && cand.join("root").join("IO.SYS").is_file()
+            {
+                return (
+                    true,
+                    "W3XSTART MS-DOS 7.1 base cached & ready".to_string(),
+                    Some(Self::display_path(&cand.to_string_lossy())),
+                );
+            }
+        }
+
+        let mut zip_cands: Vec<PathBuf> = Vec::new();
+        if !dosassets.trim().is_empty() {
+            let da = PathBuf::from(dosassets.trim());
+            if da.is_file()
+                && da
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.eq_ignore_ascii_case("zip"))
+                    .unwrap_or(false)
+            {
+                zip_cands.push(da);
+            } else {
+                zip_cands.push(da.join("exowin3x_base.zip"));
+            }
+        }
+        if !converter.trim().is_empty() {
+            zip_cands.push(PathBuf::from(converter.trim()).join("data/mister/exowin3x_base.zip"));
+        }
+        zip_cands.push(Self::managed_dosassets_root().join("exowin3x_base.zip"));
+
+        for zc in zip_cands {
+            if zc.is_file() {
+                return (
+                    true,
+                    "exowin3x_base.zip ready (extracts automatically)".to_string(),
+                    Some(Self::display_path(&zc.to_string_lossy())),
+                );
+            }
+        }
+
+        if let Some(img) = Self::msdos71_boot_image(dosassets) {
+            return (
+                true,
+                "Win95 OSR2 Boot.img ready (auto-patches W3XSTART)".to_string(),
+                Some(Self::display_path(&img)),
+            );
+        }
+
+        (
+            false,
+            "Choose your Windows 95 OSR2 Boot.img (or exowin3x_base.zip) to build FAT32 Windows 3.1 VHDs.".to_string(),
+            None,
+        )
+    }
+
+    #[allow(unused_mut)]
     pub fn detect_device_destinations() -> Vec<String> {
         let mut found = Vec::new();
         #[cfg(target_os = "windows")]
@@ -1050,7 +1341,7 @@ impl HostTools {
                 if !drive.is_dir() {
                     continue;
                 }
-                for sub in ["games\\AO486", "games\\ao486", "games\\PCXT"] {
+                for sub in ["games\\Z486", "games\\z486", "games\\AO486", "games\\ao486", "games\\PCXT"] {
                     let cand = drive.join(sub);
                     if cand.is_dir() {
                         found.push(cand.to_string_lossy().to_string());
@@ -1063,7 +1354,7 @@ impl HostTools {
             if let Ok(entries) = fs::read_dir("/Volumes") {
                 for entry in entries.flatten() {
                     let vol = entry.path();
-                    for sub in ["games/AO486", "games/ao486", "games/z486", "games/Z486"] {
+                    for sub in ["games/Z486", "games/z486", "games/AO486", "games/ao486"] {
                         let cand = vol.join(sub);
                         if cand.is_dir() {
                             found.push(cand.to_string_lossy().to_string());

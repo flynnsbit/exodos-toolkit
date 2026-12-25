@@ -1,6 +1,6 @@
 # eXoDOS Toolkit
 
-Turn your [eXoDOS v6](https://www.retro-exo.com) collection (7,600+ MS-DOS games) into plug-and-play bootable VHD packs for **MiSTer FPGA (AO486 / PCXT)** and **real retro PCs (PicoGUS, PicoMEM, PicoIDE, ZuluIDE)** — complete with authentic 1990s **MyMenu** launchers, sound-card menus, sidecar CD/floppy mounting, and live **1990s TheDraw (`.TDF`) + AI ANSI Art** previews.
+Turn your [eXoDOS v6](https://www.retro-exo.com) collection (7,600+ MS-DOS games) and **eXoWin3x** collection (1,138+ Windows 3.1 games) into plug-and-play bootable VHD packs for **MiSTer FPGA (AO486 / z486 / eXoWin3x / PCXT)** and **real retro PCs (PicoGUS, PicoMEM, PicoIDE, ZuluIDE)** — complete with authentic 1990s **MyMenu** launchers, sound-card menus, sidecar CD/floppy mounting, and live **1990s TheDraw (`.TDF`) + AI ANSI Art** previews.
 
 ## Quickstart (macOS Native App)
 
@@ -13,12 +13,13 @@ Turn your [eXoDOS v6](https://www.retro-exo.com) collection (7,600+ MS-DOS games
    - Choose your target hardware (**MiSTer AO486 / PCXT**, **PicoGUS**, **PicoMEM**, or **PicoIDE / ZuluIDE**).
    - Auto-detects mounted **eXoDOS** external drives and **Win95 OSR2** boot disks.
    - Start immediately with **FreeDOS (Built-in)**, or select **MS-DOS 7.1 (Win95 OSR2)** for >2 GB FAT32 packs, or **MS-DOS 6.22** for classic FAT16 builds.
-3. **Pick Games & Preview**:
-   - Filter 7,633 games by **★ Top** (*eXoDOS Favorites*, *Community Top 300/500*, *Top 300 Packlist*, *MT-32*, *Sound Canvas*, *GUS*, *3dfx*, *Quality Freeware*), **Genres**, **Years**, and **CD-ROM** — or click a **1-click Starter Pack**.
+3. **Pick Games & Preview (eXoDOS or eXoWin3x)**:
+   - Toggle between **eXoDOS** (7,633 MS-DOS titles) and **eXoWin3x** (1,138 Windows 3.1 titles for MiSTer `eXoWin3x` / `z486` S3 Accelerated core) directly in the sidebar.
+   - Filter by **★ Top** (*Favorites*, *Community Top 300/500*, *Top 100/300 Verified*, *MT-32*, *Sound Canvas*, *GUS*, *3dfx*, *Quality Freeware*), **Genres**, **Years**, and **CD-ROM** — or click a **1-click Starter Pack**.
    - Inspect live **README.ANS**, **README2.ANS**, and original **Box Art** inline, or click **AI Artist** for box-art-guided 1990s VGA ANSI posters.
 4. **Build & Deploy to Hardware**:
-   - Click **Build Pack** — 1 game boots straight into that game (keeping its sound menu); 2+ games boot into **MyMenu**.
-   - Click **Copy to SD / Device…** to copy the `.vhd` + sidecar `cd/` & `floppy/` folders to your MiSTer SD card (`/media/fat/games/AO486/`) or retro PC storage (**PicoGUS**, **PicoMEM**, **PicoIDE**, **ZuluIDE**).
+   - Click **Build Pack** — eXoDOS packs boot straight into a single game or **MyMenu** for multi-game packs; **eXoWin3x** packs build a FAT32 MS-DOS 7.1 (`W3XSTART`-patched) + unified Windows 3.1 (`S3VSND.DRV` + `SB16` + per-game `_WININI` isolation) VHD with optional streaming FAT32 sizing (4–24 GB) and resume support.
+   - Click **Copy to SD / Device…** to copy the `.vhd` + sidecar `cd/` & `floppy/` folders to your MiSTer SD card (`/media/fat/games/AO486/` or `/media/fat/games/Z486/`) or retro PC storage (**PicoGUS**, **PicoMEM**, **PicoIDE**, **ZuluIDE**).
 
 ## Repository Layout
 

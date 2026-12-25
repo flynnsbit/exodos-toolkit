@@ -104,11 +104,11 @@ enum Catalog {
         let playlists: Set<String>
     }
 
-    /// Load optional `eXoDOSv6_metadata.tsv` (dosname \t genres \t has_cd \t year [\t favorite \t community_rank \t rating \t top300_pack \t playlists]) next to the CSV.
-    private static func loadMetadata(nextTo csvPath: String) -> [String: MetaEntry] {
+    /// Load optional metadata TSV (`eXoDOSv6_metadata.tsv` or `eXoWin3xv2_metadata.tsv`) next to the CSV.
+    private static func loadMetadata(nextTo csvPath: String, tsvName: String = "eXoDOSv6_metadata.tsv") -> [String: MetaEntry] {
         let metaURL = URL(fileURLWithPath: csvPath)
             .deletingLastPathComponent()
-            .appendingPathComponent("eXoDOSv6_metadata.tsv")
+            .appendingPathComponent(tsvName)
         guard let text = try? String(contentsOf: metaURL, encoding: .utf8) else {
             return [:]
         }
@@ -152,13 +152,12 @@ enum Catalog {
         return map
     }
 
-    /// eXoDOSv6.csv lines are `Title (year);dosname`.
-    /// Enrich with bundled genres/CD metadata and sort alphabetically by game title.
-    static func load(csvPath: String) -> [Game] {
+    /// Load `eXoDOSv6.csv` or `eXoWin3xv2.csv` (`Title (year);dosname`) enriched with bundled metadata TSV.
+    static func load(csvPath: String, metadataTsvName: String = "eXoDOSv6_metadata.tsv") -> [Game] {
         guard let text = try? String(contentsOfFile: csvPath, encoding: .utf8) else {
             return []
         }
-        let metadata = loadMetadata(nextTo: csvPath)
+        let metadata = loadMetadata(nextTo: csvPath, tsvName: metadataTsvName)
         var games: [Game] = []
         games.reserveCapacity(8000)
         for line in text.split(whereSeparator: \.isNewline) {
@@ -188,6 +187,48 @@ enum Catalog {
             $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
         }
         return games
+    }
+}
+
+enum CollectionMode: String, CaseIterable, Identifiable {
+    case exodos = "exodos"
+    case exowin3x = "exowin3x"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .exodos: return "eXoDOS"
+        case .exowin3x: return "eXoWin3x"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .exodos: return "MS-DOS v6"
+        case .exowin3x: return "Windows 3.1 (S3)"
+        }
+    }
+
+    var csvFilename: String {
+        switch self {
+        case .exodos: return "eXoDOSv6.csv"
+        case .exowin3x: return "eXoWin3xv2.csv"
+        }
+    }
+
+    var metadataTsvFilename: String {
+        switch self {
+        case .exodos: return "eXoDOSv6_metadata.tsv"
+        case .exowin3x: return "eXoWin3xv2_metadata.tsv"
+        }
+    }
+
+    var platformArg: String {
+        switch self {
+        case .exodos: return "dos"
+        case .exowin3x: return "win3x"
+        }
     }
 }
 
@@ -554,6 +595,74 @@ enum HostTools {
             return grandParent.path
         }
         return url.path
+    }
+
+    /// Normalize if a user picked `.../eXoWin3x/eXo/eXoWin3x` or `.../eXoWin3x/eXo` instead of the root.
+    static func normalizeWin3xCollectionRoot(_ path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let url = URL(fileURLWithPath: trimmed).standardizedFileURL
+        let fm = FileManager.default
+        let hasWin3x: (URL) -> Bool = { dir in
+            fm.fileExists(atPath: dir.appendingPathComponent("eXo/eXoWin3x").path)
+                || fm.fileExists(atPath: dir.appendingPathComponent("eXo/eXoWin3X").path)
+        }
+        if hasWin3x(url) { return url.path }
+        let parent = url.deletingLastPathComponent()
+        if hasWin3x(parent) { return parent.path }
+        let grandParent = parent.deletingLastPathComponent()
+        if hasWin3x(grandParent) { return grandParent.path }
+        return url.path
+    }
+
+    static func win3xCollectionZipsDir(_ path: String) -> String? {
+        let norm = normalizeWin3xCollectionRoot(path)
+        guard !norm.isEmpty else { return nil }
+        let fm = FileManager.default
+        for sub in ["eXo/eXoWin3x", "eXo/eXoWin3X"] {
+            let full = URL(fileURLWithPath: norm).appendingPathComponent(sub).path
+            if fm.fileExists(atPath: full) {
+                return full
+            }
+        }
+        return nil
+    }
+
+    /// Locate a ready W3XSTART MS-DOS 7.1 base (cached dos71_base, exowin3x_base.zip, or Win95 OSR2 Boot.img).
+    static func win3xBootBaseStatus(dosassets: String, converter: String) -> (ok: Bool, detail: String, technical: String?) {
+        let fm = FileManager.default
+        let cachedBase = "\(home)/Library/Caches/eXoDOS Toolkit/win3x/dos71_base"
+        let baseCandidates = [
+            cachedBase,
+            "\(dosassets)/dos71_base",
+            "\(dosassets)/win3x_base",
+            dosassets,
+            "\(managedDosassetsRoot)/dos71_base",
+        ]
+        for cand in baseCandidates where !cand.isEmpty {
+            if fm.fileExists(atPath: "\(cand)/mbr.bin"),
+               fm.fileExists(atPath: "\(cand)/vbr0.bin"),
+               fm.fileExists(atPath: "\(cand)/vbr2.bin"),
+               fm.fileExists(atPath: "\(cand)/root/IO.SYS") {
+                return (true, "W3XSTART MS-DOS 7.1 base cached & ready", displayPath(cand))
+            }
+        }
+        let zipCandidates = [
+            dosassets.lowercased().hasSuffix(".zip") ? dosassets : "\(dosassets)/exowin3x_base.zip",
+            "\(converter)/data/mister/exowin3x_base.zip",
+            "\(managedDosassetsRoot)/exowin3x_base.zip",
+        ]
+        for z in zipCandidates where !z.isEmpty && fm.fileExists(atPath: z) {
+            return (true, "exowin3x_base.zip ready (extracts automatically)", displayPath(z))
+        }
+        if let bootImg = msdos71BootImage(dosassets: dosassets) {
+            return (true, "Win95 OSR2 Boot.img ready (auto-patches W3XSTART)", displayPath(bootImg))
+        }
+        return (
+            false,
+            "Choose your Windows 95 OSR2 Boot.img (or exowin3x_base.zip) to build FAT32 Windows 3.1 VHDs.",
+            nil
+        )
     }
 
     /// Find an MS-DOS 7.1 / Win95 OSR2 boot floppy image inside a dosassets root,

@@ -150,12 +150,14 @@ eXoDOS Toolkit for Windows (x64)
 "@ | Set-Content -Encoding UTF8 (Join-Path $StageDir "Read Me.txt")
 
 Write-Host "==> Verifying bundled Python + Converter + dosforge + native tools..."
+$W3xScript = Join-Path $ConvDest "scripts\win3x_pack_builder.py"
+if (-not (Test-Path $W3xScript)) { throw "Missing bundled eXoWin3x pack builder: $W3xScript" }
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONPATH = "$ConvDest;$DosforgeDest"
 $savedPath = $env:PATH
 $env:PATH = "$RuntimeBin;$RuntimePy;$env:SystemRoot\System32;$env:SystemRoot"
 try {
-    & $BundledPy -c "import yaml, PIL, requests, chardet, py7zr, packcli.build, dosforge, ansi_studio, mistereadmeans; print('Bundled Windows Python OK')"
+    & $BundledPy -c "import yaml, PIL, requests, chardet, py7zr, packcli.build, packcli.win3x, dosforge, ansi_studio, mistereadmeans; print('Bundled Windows Python OK')"
     if ($LASTEXITCODE -ne 0) { throw "Bundled Windows Python verification failed ($LASTEXITCODE)" }
 
     foreach ($reqExe in @("mcopy.exe", "mformat.exe", "mmd.exe", "mdir.exe", "qemu-img.exe", "qemu-system-i386.exe")) {

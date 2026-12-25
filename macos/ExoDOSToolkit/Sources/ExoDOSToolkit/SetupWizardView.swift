@@ -150,7 +150,7 @@ struct SetupWizardView: View {
         case .dosBase:
             return model.preflight.first(where: { $0.id == "dos" })?.ok ?? false
         case .folders:
-            let colOK = model.preflight.first(where: { $0.id == "collection" })?.ok ?? false
+            let colOK = model.preflight.first(where: { $0.id == "collection" || $0.id == "win3xCollection" })?.ok ?? false
             return colOK && !model.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .customSettings:
             return model.allPreflightOK
@@ -478,11 +478,13 @@ struct SetupWizardView: View {
 
     // Step 4: Folders
     private var foldersStep: some View {
-        let colOK = model.preflight.first(where: { $0.id == "collection" })?.ok ?? false
+        let colOK = !HostTools.normalizeCollectionRoot(model.collection).isEmpty
+            && FileManager.default.fileExists(atPath: URL(fileURLWithPath: HostTools.normalizeCollectionRoot(model.collection)).appendingPathComponent("eXo/eXoDOS").path)
+        let w3xOK = HostTools.win3xCollectionZipsDir(model.win3xCollection) != nil
         return VStack(alignment: .leading, spacing: 14) {
             stepHeader(
-                title: "Step 4: Locate Your eXoDOS & Output Folders",
-                subtitle: "Point to your eXoDOS v6 drive/folder and pick where finished DOS VHD packs should be saved."
+                title: "Step 4: Locate Your Collection & Output Folders",
+                subtitle: "Point to your eXoDOS v6 and/or eXoWin3x folders and pick where finished VHD packs should be saved."
             )
 
             GroupBox {
@@ -533,6 +535,51 @@ struct SetupWizardView: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
+                        Image(systemName: w3xOK ? "checkmark.circle.fill" : "folder")
+                            .foregroundStyle(w3xOK ? .green : .secondary)
+                        Text("eXoWin3x Collection Folder (Optional)")
+                            .font(.callout.weight(.semibold))
+                        Spacer()
+                    }
+                    HStack(spacing: 6) {
+                        TextField("", text: $model.win3xCollection, prompt: Text("Choose root folder containing eXo/eXoWin3x…"))
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                        Button("Choose Folder…") {
+                            pickFolder(for: .win3xCollection)
+                        }
+                    }
+                    Text(w3xOK
+                         ? "Found eXo/eXoWin3x inside \(HostTools.displayPath(model.win3xCollection))."
+                         : "Optional: point to your eXoWin3x folder to build Windows 3.1 S3 Accelerated MiSTer VHD packs.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if !model.detectedExoWin3xPaths.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("Detected:")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ForEach(model.detectedExoWin3xPaths, id: \.self) { path in
+                                Button {
+                                    model.applyPickedURL(URL(fileURLWithPath: path), for: .win3xCollection)
+                                } label: {
+                                    Label(HostTools.displayPath(path), systemImage: "externaldrive.fill")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .disabled(HostTools.normalizeWin3xCollectionRoot(model.win3xCollection) == path)
+                            }
+                        }
+                    }
+                }
+                .padding(6)
+            }
+
+            GroupBox {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
                         Image(systemName: "folder.fill.badge.plus")
                             .foregroundStyle(Color.accentColor)
                         Text("Save Packs To")
@@ -561,6 +608,10 @@ struct SetupWizardView: View {
             }
         }
         .onChange(of: model.collection) { _, _ in model.save() }
+        .onChange(of: model.win3xCollection) { _, _ in
+            model.save()
+            model.refreshEnvironment()
+        }
         .onChange(of: model.output) { _, _ in model.save() }
     }
 
@@ -741,8 +792,20 @@ struct SetupWizardView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = (field == .output)
-        panel.prompt = field == .collection ? "Choose eXoDOS Folder" : "Choose Output Folder"
-        let current = field == .collection ? model.collection : model.output
+        switch field {
+        case .collection:
+            panel.prompt = "Choose eXoDOS Folder"
+        case .win3xCollection:
+            panel.prompt = "Choose eXoWin3x Folder"
+        default:
+            panel.prompt = "Choose Output Folder"
+        }
+        let current: String
+        switch field {
+        case .collection: current = model.collection
+        case .win3xCollection: current = model.win3xCollection
+        default: current = model.output
+        }
         if !current.isEmpty {
             panel.directoryURL = URL(fileURLWithPath: current)
         }

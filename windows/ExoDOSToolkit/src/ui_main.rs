@@ -1,8 +1,8 @@
 //! Main split-view UI matching macOS `ContentView.swift` 1:1.
 
 use crate::catalog::{
-    CdFilterMode, CuratedListFilter, DosBase, HostTools, ReadmePreviewStyle, SingleGameLaunchMode,
-    StarterPackPreset, TargetCore,
+    CdFilterMode, CollectionMode, CuratedListFilter, DosBase, HostTools, ReadmePreviewStyle,
+    SingleGameLaunchMode, StarterPackPreset, TargetCore, Win3xStarterPackPreset, Win3xStreamVhdSize,
 };
 use crate::model::{format_num, BuildOutcome, PackModel, PreviewTab};
 use crate::theme::{
@@ -86,6 +86,23 @@ pub fn draw_sidebar(ctx: &egui::Context, model: &mut PackModel) {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 8.0;
 
+                    // Collection mode switcher (eXoDOS vs eXoWin3x)
+                    let mut switch_to: Option<CollectionMode> = None;
+                    ui.add_enabled_ui(!model.running, |ui| {
+                        if let Some(is_w3x) =
+                            segmented_two(ui, "eXoDOS", "eXoWin3x", model.is_win3x_mode())
+                        {
+                            switch_to = Some(if is_w3x {
+                                CollectionMode::ExoWin3x
+                            } else {
+                                CollectionMode::ExoDos
+                            });
+                        }
+                    });
+                    if let Some(new_mode) = switch_to {
+                        model.switch_collection_mode(new_mode);
+                    }
+
                     // Search box
                     Frame::NONE
                         .fill(theme::BG_CONTROL)
@@ -145,19 +162,43 @@ pub fn draw_sidebar(ctx: &egui::Context, model: &mut PackModel) {
                                 .size(11.5)
                                 .color(if top_active { theme::ACCENT } else { theme::TEXT_PRIMARY }),
                             |ui| {
-                                for (i, &cf) in CuratedListFilter::ALL.iter().enumerate() {
-                                    if i == 1 || i == 5 {
-                                        ui.separator();
+                                if model.is_win3x_mode() {
+                                    let w3x_lists = [
+                                        (CuratedListFilter::All, "All Games"),
+                                        (CuratedListFilter::ExodosFavorites, "eXoWin3x Favorites"),
+                                        (CuratedListFilter::MisterTop300, "Top 100 Verified Pack"),
+                                        (CuratedListFilter::CommunityTop300, "Top Rated Win3.1"),
+                                    ];
+                                    for (i, (cf, label)) in w3x_lists.iter().enumerate() {
+                                        if i == 1 {
+                                            ui.separator();
+                                        }
+                                        let count = model.curated_counts.get(cf).copied().unwrap_or(0);
+                                        let prefix = if model.curated_filter == *cf { "✓ " } else { "   " };
+                                        if ui
+                                            .button(format!("{prefix}{label} ({})", format_num(count)))
+                                            .clicked()
+                                        {
+                                            model.curated_filter = *cf;
+                                            model.filter_dirty = true;
+                                            ui.close_menu();
+                                        }
                                     }
-                                    let count = model.curated_counts.get(&cf).copied().unwrap_or(0);
-                                    let prefix = if model.curated_filter == cf { "✓ " } else { "   " };
-                                    if ui
-                                        .button(format!("{}{} ({})", prefix, cf.menu_title(), format_num(count)))
-                                        .clicked()
-                                    {
-                                        model.curated_filter = cf;
-                                        model.filter_dirty = true;
-                                        ui.close_menu();
+                                } else {
+                                    for (i, &cf) in CuratedListFilter::ALL.iter().enumerate() {
+                                        if i == 1 || i == 5 {
+                                            ui.separator();
+                                        }
+                                        let count = model.curated_counts.get(&cf).copied().unwrap_or(0);
+                                        let prefix = if model.curated_filter == cf { "✓ " } else { "   " };
+                                        if ui
+                                            .button(format!("{}{} ({})", prefix, cf.menu_title(), format_num(count)))
+                                            .clicked()
+                                        {
+                                            model.curated_filter = cf;
+                                            model.filter_dirty = true;
+                                            ui.close_menu();
+                                        }
                                     }
                                 }
                             },
@@ -811,6 +852,15 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (lbl, col) = if model.selection.is_empty() {
                     ("No games picked".to_string(), theme::TEXT_SECONDARY)
+                } else if model.is_win3x_mode() {
+                    (
+                        format!(
+                            "Win 3.1 MyMenu · {} {}",
+                            model.selection.len(),
+                            if model.selection.len() == 1 { "Game" } else { "Games" }
+                        ),
+                        theme::PURPLE,
+                    )
                 } else if model.selection.len() == 1
                     && model.settings.single_game_launch_mode == SingleGameLaunchMode::Direct
                 {
@@ -838,24 +888,46 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
                     .color(theme::TEXT_SECONDARY),
             );
             ui.add_space(4.0);
-            let mut chosen_preset = None;
-            ui.horizontal_wrapped(|ui| {
-                for preset in StarterPackPreset::ALL {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(preset.label()).size(11.5))
-                                .fill(theme::BG_CONTROL)
-                                .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
-                                .corner_radius(CornerRadius::same(6)),
-                        )
-                        .clicked()
-                    {
-                        chosen_preset = Some(preset);
+            if model.is_win3x_mode() {
+                let mut chosen_w3x = None;
+                ui.horizontal_wrapped(|ui| {
+                    for preset in Win3xStarterPackPreset::ALL {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(preset.label()).size(11.5))
+                                    .fill(theme::BG_CONTROL)
+                                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                                    .corner_radius(CornerRadius::same(6)),
+                            )
+                            .clicked()
+                        {
+                            chosen_w3x = Some(preset);
+                        }
                     }
+                });
+                if let Some(p) = chosen_w3x {
+                    model.apply_win3x_starter_pack(p);
                 }
-            });
-            if let Some(p) = chosen_preset {
-                model.apply_starter_pack(p);
+            } else {
+                let mut chosen_preset = None;
+                ui.horizontal_wrapped(|ui| {
+                    for preset in StarterPackPreset::ALL {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(preset.label()).size(11.5))
+                                    .fill(theme::BG_CONTROL)
+                                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                                    .corner_radius(CornerRadius::same(6)),
+                            )
+                            .clicked()
+                        {
+                            chosen_preset = Some(preset);
+                        }
+                    }
+                });
+                if let Some(p) = chosen_preset {
+                    model.apply_starter_pack(p);
+                }
             }
         } else {
             let selected: Vec<(String, String)> = model
@@ -919,7 +991,9 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
             }
 
             ui.separator();
-            let summary = if selected.len() == 1
+            let summary = if model.is_win3x_mode() {
+                "Boots MS-DOS 7.1 (W3XSTART) into MyMenu with unified Windows 3.1 (S3 Vision864 + SB16 + Win32s/WinG/VFW/QT) and per-game _WININI isolation. External CD & floppy images are placed in cd/ and floppy/ beside the VHD.".to_string()
+            } else if selected.len() == 1
                 && model.settings.single_game_launch_mode == SingleGameLaunchMode::Direct
             {
                 format!(
@@ -936,12 +1010,24 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let cd_count = model.selected_cd_count();
-            let pills = [
-                model.settings.target_core.short_label().to_string(),
-                model.settings.dos_base.short_label().to_string(),
-                model.settings.audio_mode.short_label().to_string(),
-                format!("~{}% Free Space", model.settings.save_buffer_percent),
-            ];
+            let pills: Vec<String> = if model.is_win3x_mode() {
+                let mut v = vec![
+                    "MiSTer z486 / eXoWin3x".to_string(),
+                    "Win 3.1 + S3 Accel".to_string(),
+                    "MS-DOS 7.1 FAT32".to_string(),
+                ];
+                if model.settings.win3x_stream_vhd_mb > 0 {
+                    v.push(format!("{} GB Stream VHD", model.settings.win3x_stream_vhd_mb / 1024));
+                }
+                v
+            } else {
+                vec![
+                    model.settings.target_core.short_label().to_string(),
+                    model.settings.dos_base.short_label().to_string(),
+                    model.settings.audio_mode.short_label().to_string(),
+                    format!("~{}% Free Space", model.settings.save_buffer_percent),
+                ]
+            };
             for p in pills {
                 ui.label(RichText::new(p).size(11.5).color(theme::TEXT_SECONDARY));
             }
@@ -999,54 +1085,108 @@ fn draw_pack_output_card(ui: &mut Ui, model: &mut PackModel) {
                 });
                 ui.end_row();
 
-                // Target hardware
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Target hardware").color(theme::TEXT_SECONDARY));
-                });
-                egui::ComboBox::from_id_salt("target_core_combo")
-                    .selected_text(model.settings.target_core.title())
-                    .width(320.0)
-                    .show_ui(ui, |ui| {
-                        for core in TargetCore::ALL {
-                            if ui
-                                .selectable_value(&mut model.settings.target_core, core, core.title())
-                                .changed()
-                            {
-                                if !core.supports_386_memory_managers() {
-                                    model.settings.include_qemm = false;
-                                }
-                                changed_settings = true;
-                            }
+                if model.is_win3x_mode() {
+                    // Target core (fixed for eXoWin3x)
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.label(RichText::new("Target core").color(theme::TEXT_SECONDARY));
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("MiSTer FPGA — eXoWin3x / z486 (S3 Vision864 + SB16)")
+                                .size(12.5)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new("FAT32 MS-DOS 7.1 (W3XSTART patched) with unified C:\\WINDOWS\\, 8.3 C:\\W3X\\<GAME>\\ isolation, and external cd/ mounting via IMGTRY.")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    ui.end_row();
+
+                    // Streaming VHD sizing & resume
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.label(RichText::new("VHD sizing").color(theme::TEXT_SECONDARY));
+                    });
+                    ui.vertical(|ui| {
+                        let mut cur_sz = Win3xStreamVhdSize::from_mb(model.settings.win3x_stream_vhd_mb);
+                        ui.add_enabled_ui(!model.running, |ui| {
+                            egui::ComboBox::from_id_salt("win3x_vhd_size_combo")
+                                .selected_text(cur_sz.title())
+                                .width(320.0)
+                                .show_ui(ui, |ui| {
+                                    for sz in Win3xStreamVhdSize::ALL {
+                                        if ui.selectable_value(&mut cur_sz, sz, sz.title()).changed() {
+                                            model.settings.win3x_stream_vhd_mb = sz.mb();
+                                            changed_settings = true;
+                                        }
+                                    }
+                                });
+                        });
+                        if ui
+                            .add_enabled(
+                                !model.running,
+                                egui::Checkbox::new(
+                                    &mut model.settings.win3x_resume_build,
+                                    "Resume interrupted build (reuse staged games / streaming VHD progress)",
+                                ),
+                            )
+                            .changed()
+                        {
+                            changed_settings = true;
                         }
                     });
-                ui.end_row();
-
-                // DOS base
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                    ui.label(RichText::new("DOS base").color(theme::TEXT_SECONDARY));
-                });
-                ui.vertical(|ui| {
-                    egui::ComboBox::from_id_salt("dos_base_combo")
-                        .selected_text(model.settings.dos_base.menu_title())
+                    ui.end_row();
+                } else {
+                    // Target hardware
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("Target hardware").color(theme::TEXT_SECONDARY));
+                    });
+                    egui::ComboBox::from_id_salt("target_core_combo")
+                        .selected_text(model.settings.target_core.title())
                         .width(320.0)
                         .show_ui(ui, |ui| {
-                            for base in DosBase::ALL {
+                            for core in TargetCore::ALL {
                                 if ui
-                                    .selectable_value(&mut model.settings.dos_base, base, base.menu_title())
+                                    .selectable_value(&mut model.settings.target_core, core, core.title())
                                     .changed()
                                 {
+                                    if !core.supports_386_memory_managers() {
+                                        model.settings.include_qemm = false;
+                                    }
                                     changed_settings = true;
-                                    refresh_env = true;
                                 }
                             }
                         });
-                    ui.label(
-                        RichText::new(model.settings.dos_base.note())
-                            .size(11.0)
-                            .color(theme::TEXT_SECONDARY),
-                    );
-                });
-                ui.end_row();
+                    ui.end_row();
+
+                    // DOS base
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.label(RichText::new("DOS base").color(theme::TEXT_SECONDARY));
+                    });
+                    ui.vertical(|ui| {
+                        egui::ComboBox::from_id_salt("dos_base_combo")
+                            .selected_text(model.settings.dos_base.menu_title())
+                            .width(320.0)
+                            .show_ui(ui, |ui| {
+                                for base in DosBase::ALL {
+                                    if ui
+                                        .selectable_value(&mut model.settings.dos_base, base, base.menu_title())
+                                        .changed()
+                                    {
+                                        changed_settings = true;
+                                        refresh_env = true;
+                                    }
+                                }
+                            });
+                        ui.label(
+                            RichText::new(model.settings.dos_base.note())
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    ui.end_row();
+                }
 
                 if model.settings.generate_readme_ans {
                     // Default preview
@@ -1295,9 +1435,19 @@ fn draw_ansi_preview_card(ui: &mut Ui, model: &mut PackModel) {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("No Box Art Found in eXoDOS").strong());
+                            let box_head = if model.is_win3x_mode() {
+                                "No Box Art Found in eXoWin3x"
+                            } else {
+                                "No Box Art Found in eXoDOS"
+                            };
+                            let box_hint = if model.is_win3x_mode() {
+                                "Mount your eXoWin3x drive with Images/Windows 3x/Box - Front/ to view original cover art."
+                            } else {
+                                "Mount your eXoDOS drive with Images/MS-DOS/Box - Front/ to view original cover art."
+                            };
+                            ui.label(RichText::new(box_head).strong());
                             ui.label(
-                                RichText::new("Mount your eXoDOS drive with Images/MS-DOS/Box - Front/ to view original cover art.")
+                                RichText::new(box_hint)
                                     .size(11.5)
                                     .color(theme::TEXT_SECONDARY),
                             );
@@ -1439,10 +1589,14 @@ fn draw_readiness_card(ui: &mut Ui, model: &mut PackModel) {
                     .strong(),
                 );
                 let sub = if all_ok {
-                    format!(
-                        "eXoDOS folder, {}, and disk tools are ready.",
-                        model.settings.dos_base.short_label()
-                    )
+                    if model.is_win3x_mode() {
+                        "eXoWin3x folder, MS-DOS 7.1 W3XSTART base, and disk tools are ready.".to_string()
+                    } else {
+                        format!(
+                            "eXoDOS folder, {}, and disk tools are ready.",
+                            model.settings.dos_base.short_label()
+                        )
+                    }
                 } else {
                     "Finish the highlighted items below before building your pack.".to_string()
                 };
@@ -1497,11 +1651,25 @@ fn draw_readiness_card(ui: &mut Ui, model: &mut PackModel) {
                                         }
                                     }
                                 }
+                                "win3xCollection" => {
+                                    let lbl = if item.ok { "Change…" } else { "Choose Folder…" };
+                                    if ui.button(lbl).clicked() {
+                                        if let Some(dir) = rfd::FileDialog::new()
+                                            .set_title("Choose eXoWin3x Folder (containing eXo/eXoWin3x)")
+                                            .pick_folder()
+                                        {
+                                            model.settings.win3x_collection =
+                                                HostTools::normalize_win3x_collection_root(&dir.to_string_lossy());
+                                            model.save_settings();
+                                            model.refresh_environment();
+                                        }
+                                    }
+                                }
                                 "dos" => {
-                                    if model.settings.dos_base != DosBase::FreeDos || !item.ok {
+                                    if model.is_win3x_mode() || model.settings.dos_base != DosBase::FreeDos || !item.ok {
                                         let lbl = if item.ok {
                                             "Change…"
-                                        } else if model.settings.dos_base == DosBase::MsDos622 {
+                                        } else if !model.is_win3x_mode() && model.settings.dos_base == DosBase::MsDos622 {
                                             "Choose Disks…"
                                         } else {
                                             "Choose Boot Disk…"
@@ -1527,6 +1695,36 @@ fn draw_readiness_card(ui: &mut Ui, model: &mut PackModel) {
 }
 
 pub fn pick_dos_boot_media(model: &mut PackModel) {
+    if model.is_win3x_mode() {
+        if let Some(file) = rfd::FileDialog::new()
+            .set_title("Select Windows 95 OSR2 Boot.img or exowin3x_base.zip")
+            .add_filter("DOS Boot Media / Base ZIP", &["img", "ima", "zip", "IMG", "IMA", "ZIP"])
+            .pick_file()
+        {
+            let is_zip = file
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false);
+            if is_zip {
+                model.settings.dosassets = file.to_string_lossy().to_string();
+                model.save_settings();
+                model.refresh_environment();
+            } else {
+                match HostTools::stage_boot_disk_image(&file) {
+                    Ok(root) => {
+                        model.settings.dosassets = root;
+                        model.save_settings();
+                        model.refresh_environment();
+                    }
+                    Err(e) => {
+                        model.transient_error = Some(format!("Could not stage boot disk: {e}"));
+                    }
+                }
+            }
+        }
+        return;
+    }
     match model.settings.dos_base {
         DosBase::MsDos71 => {
             if let Some(file) = rfd::FileDialog::new()
@@ -1635,12 +1833,23 @@ fn draw_build_result_banner(ui: &mut Ui, model: &mut PackModel) {
         BuildOutcome::Idle | BuildOutcome::Running(_) => {}
         BuildOutcome::Succeeded { pack_dir, vhd_path } => {
             let reveal_target = vhd_path.unwrap_or_else(|| pack_dir.clone());
-            let title = format!("Pack ready for {}!", model.settings.target_core.short_label());
-            let msg = format!(
-                "{} ({})",
-                model.settings.target_core.install_hint(),
-                HostTools::display_path(&pack_dir)
-            );
+            let title = if model.is_win3x_mode() {
+                "Pack ready for MiSTer eXoWin3x / z486!".to_string()
+            } else {
+                format!("Pack ready for {}!", model.settings.target_core.short_label())
+            };
+            let msg = if model.is_win3x_mode() {
+                format!(
+                    "Copy the .vhd file and any cd/ or floppy/ folder to /media/fat/games/Z486/ on your MiSTer SD card. ({})",
+                    HostTools::display_path(&pack_dir)
+                )
+            } else {
+                format!(
+                    "{} ({})",
+                    model.settings.target_core.install_hint(),
+                    HostTools::display_path(&pack_dir)
+                )
+            };
             let mut pick_copy = false;
             inline_banner(ui, theme::GREEN, "✓", &title, &msg, |ui| {
                 let reveal_lbl = if cfg!(target_os = "windows") {

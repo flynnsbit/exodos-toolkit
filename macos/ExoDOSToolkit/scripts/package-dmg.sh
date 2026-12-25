@@ -153,7 +153,7 @@ echo "==> Verifying bundled tools run self-contained..."
 "$RUNTIME_BIN/qemu-img" --version | head -1
 "$RUNTIME_BIN/qemu-system-i386" --version | head -1
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$APP/Contents/Resources/ExoDOSConverter:$APP/Contents/Resources/dosforge/src" \
-  "$RUNTIME_PY/bin/python3" -c "import yaml, PIL, requests, chardet, packcli.build, dosforge; print('Bundled Python OK')"
+  "$RUNTIME_PY/bin/python3" -c "import yaml, PIL, requests, chardet, packcli.build, packcli.win3x, dosforge; print('Bundled Python OK')"
 find "$APP/Contents/Resources" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
 echo "==> Signing app bundle..."

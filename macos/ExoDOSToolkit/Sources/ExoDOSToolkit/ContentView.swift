@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum PathField: String, Identifiable {
-    case collection, dosassets, output, converter
+    case collection, win3xCollection, dosassets, output, converter
     var id: String { rawValue }
 }
 
@@ -137,6 +137,20 @@ struct ContentView: View {
 
     private var sidebarHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Collection mode switcher (eXoDOS vs eXoWin3x)
+            Picker("Collection", selection: Binding(
+                get: { model.collectionMode },
+                set: { model.switchCollectionMode($0) }
+            )) {
+                ForEach(CollectionMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(model.running)
+            .help("Switch between eXoDOS (MS-DOS) and eXoWin3x (Windows 3.1 S3 Accelerated) pack building")
+
             // Inline search bar paired directly with the game list
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -179,16 +193,22 @@ struct ContentView: View {
                     Menu {
                         curatedListMenuButton(.all)
                         Divider()
-                        curatedListMenuButton(.exodosFavorites)
-                        curatedListMenuButton(.communityTop300)
-                        curatedListMenuButton(.communityTop500)
-                        curatedListMenuButton(.misterTop300)
-                        Divider()
-                        curatedListMenuButton(.mt32)
-                        curatedListMenuButton(.sc55)
-                        curatedListMenuButton(.gus)
-                        curatedListMenuButton(.glide3dfx)
-                        curatedListMenuButton(.qualityFreeware)
+                        if model.isWin3xMode {
+                            curatedListMenuButton(.exodosFavorites, customTitle: "eXoWin3x Favorites")
+                            curatedListMenuButton(.misterTop300, customTitle: "Top 100 Verified Pack")
+                            curatedListMenuButton(.communityTop300, customTitle: "Top Rated Win3.1")
+                        } else {
+                            curatedListMenuButton(.exodosFavorites)
+                            curatedListMenuButton(.communityTop300)
+                            curatedListMenuButton(.communityTop500)
+                            curatedListMenuButton(.misterTop300)
+                            Divider()
+                            curatedListMenuButton(.mt32)
+                            curatedListMenuButton(.sc55)
+                            curatedListMenuButton(.gus)
+                            curatedListMenuButton(.glide3dfx)
+                            curatedListMenuButton(.qualityFreeware)
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: model.curatedListFilter != .all ? "star.fill" : "star")
@@ -397,9 +417,9 @@ struct ContentView: View {
         .foregroundStyle(active ? Color.accentColor : Color.primary)
     }
 
-    private func curatedListMenuButton(_ list: CuratedListFilter) -> some View {
+    private func curatedListMenuButton(_ list: CuratedListFilter, customTitle: String? = nil) -> some View {
         let count = model.curatedListCounts[list] ?? 0
-        let label = "\(list.menuTitle) (\(count.formatted()))"
+        let label = "\(customTitle ?? list.menuTitle) (\(count.formatted()))"
         return Button {
             model.curatedListFilter = list
         } label: {
@@ -549,15 +569,28 @@ struct ContentView: View {
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(StarterPackPreset.allCases) { preset in
-                                    Button {
-                                        model.applyStarterPack(preset)
-                                    } label: {
-                                        Label(preset.rawValue, systemImage: preset.icon)
-                                            .font(.caption.weight(.medium))
+                                if model.isWin3xMode {
+                                    ForEach(Win3xStarterPackPreset.allCases) { preset in
+                                        Button {
+                                            model.applyWin3xStarterPack(preset)
+                                        } label: {
+                                            Label(preset.rawValue, systemImage: preset.icon)
+                                                .font(.caption.weight(.medium))
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
                                     }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
+                                } else {
+                                    ForEach(StarterPackPreset.allCases) { preset in
+                                        Button {
+                                            model.applyStarterPack(preset)
+                                        } label: {
+                                            Label(preset.rawValue, systemImage: preset.icon)
+                                                .font(.caption.weight(.medium))
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
                                 }
                             }
                         }
@@ -580,16 +613,25 @@ struct ContentView: View {
                 }
 
                 HStack(spacing: 12) {
-                    specPill(model.targetCore.shortLabel, icon: model.targetCore.icon)
-                    specPill(model.dosBase.shortLabel, icon: "internaldrive")
-                    specPill(model.audioMode.shortLabel, icon: "speaker.wave.2")
+                    if model.isWin3xMode {
+                        specPill("MiSTer z486 / eXoWin3x", icon: "cpu.fill")
+                        specPill("Win 3.1 + S3 Accel", icon: "display")
+                        specPill("MS-DOS 7.1 FAT32", icon: "internaldrive")
+                        if model.win3xStreamVhdMb > 0 {
+                            specPill("\(model.win3xStreamVhdMb / 1024) GB Stream VHD", icon: "externaldrive.fill")
+                        }
+                    } else {
+                        specPill(model.targetCore.shortLabel, icon: model.targetCore.icon)
+                        specPill(model.dosBase.shortLabel, icon: "internaldrive")
+                        specPill(model.audioMode.shortLabel, icon: "speaker.wave.2")
+                        specPill("~\(model.saveBufferPercent)% Free Space", icon: "chart.pie")
+                    }
                     if model.generateReadmeAns {
                         specPill(model.readmePreviewStyle.shortLabel, icon: model.readmePreviewStyle == .art ? "paintbrush.pointed" : "doc.text")
                         if model.autoGenerateAiAnsiOnBuild && model.canAutoGenerateAiAnsi {
                             specPill("Auto AI Art", icon: "sparkles")
                         }
                     }
-                    specPill("~\(model.saveBufferPercent)% Free Space", icon: "chart.pie")
                     if model.selectedCDCount > 0 {
                         specPill(
                             "\(model.selectedCDCount) CD \(model.selectedCDCount == 1 ? "Game" : "Games")",
@@ -609,6 +651,9 @@ struct ContentView: View {
         if model.selection.isEmpty {
             label = "No games picked"
             color = .secondary
+        } else if model.isWin3xMode {
+            label = "Win 3.1 MyMenu · \(model.selection.count) \(model.selection.count == 1 ? "Game" : "Games")"
+            color = .purple
         } else if model.selection.count == 1 && model.singleGameLaunchMode == .direct {
             label = "Direct Boot · Sound Menu Kept"
             color = .accentColor
@@ -625,6 +670,9 @@ struct ContentView: View {
     }
 
     private var bootBehaviorSummary: String {
+        if model.isWin3xMode {
+            return "Boots MS-DOS 7.1 (W3XSTART) into MyMenu with unified Windows 3.1 (S3 Vision864 + SB16 + Win32s/WinG/VFW/QT) and per-game _WININI isolation. External CD & floppy images are placed in cd/ and floppy/ beside the VHD."
+        }
         if model.selection.count == 1 && model.singleGameLaunchMode == .direct, let game = model.selectedGames.first {
             return "Boots straight into \(game.displayName) and keeps its sound card menu. Any CD or floppy images are placed beside the VHD."
         }
@@ -716,41 +764,85 @@ struct ContentView: View {
                         }
                     }
 
-                    GridRow {
-                        Text("Target core")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 110, alignment: .trailing)
-                        Picker("Target core", selection: Binding(
-                            get: { model.targetCore },
-                            set: { model.selectTargetCore($0) }
-                        )) {
-                            ForEach(TargetCore.allCases) { core in
-                                Text(core.title).tag(core)
+                    if model.isWin3xMode {
+                        GridRow {
+                            Text("Target core")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("MiSTer FPGA — eXoWin3x / z486 (S3 Vision864 + SB16)")
+                                    .font(.callout.weight(.medium))
+                                Text("FAT32 MS-DOS 7.1 (W3XSTART patched) with unified C:\\WINDOWS\\, 8.3 C:\\W3X\\<GAME>\\ isolation, and external cd/ mounting via IMGTRY.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .frame(maxWidth: 320, alignment: .leading)
-                    }
 
-                    GridRow {
-                        Text("DOS base")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 110, alignment: .trailing)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Picker("DOS base", selection: $model.dosBase) {
-                                ForEach(DosBase.allCases) { base in
-                                    Text(base.menuTitle).tag(base)
+                        GridRow {
+                            Text("VHD sizing")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Picker("VHD sizing", selection: Binding(
+                                    get: { Win3xStreamVhdSize(rawValue: model.win3xStreamVhdMb) ?? .auto },
+                                    set: {
+                                        model.win3xStreamVhdMb = $0.rawValue
+                                        model.save()
+                                    }
+                                )) {
+                                    ForEach(Win3xStreamVhdSize.allCases) { sz in
+                                        Text(sz.title).tag(sz)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: 320, alignment: .leading)
+                                .disabled(model.running)
+
+                                Toggle("Resume interrupted build (reuse staged games / streaming VHD progress)", isOn: $model.win3xResumeBuild)
+                                    .toggleStyle(.checkbox)
+                                    .disabled(model.running)
+                                    .onChange(of: model.win3xResumeBuild) { _, _ in model.save() }
+                            }
+                        }
+                    } else {
+                        GridRow {
+                            Text("Target core")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            Picker("Target core", selection: Binding(
+                                get: { model.targetCore },
+                                set: { model.selectTargetCore($0) }
+                            )) {
+                                ForEach(TargetCore.allCases) { core in
+                                    Text(core.title).tag(core)
                                 }
                             }
                             .labelsHidden()
                             .pickerStyle(.menu)
                             .frame(maxWidth: 320, alignment: .leading)
+                        }
 
-                            Text(model.dosBase.note)
-                                .font(.caption)
+                        GridRow {
+                            Text("DOS base")
                                 .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Picker("DOS base", selection: $model.dosBase) {
+                                    ForEach(DosBase.allCases) { base in
+                                        Text(base.menuTitle).tag(base)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: 320, alignment: .leading)
+
+                                Text(model.dosBase.note)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
 
@@ -981,9 +1073,11 @@ struct ContentView: View {
                                 Image(systemName: "photo.on.rectangle.angled")
                                     .font(.title2)
                                     .foregroundStyle(.secondary)
-                                Text("No Box Art Found in eXoDOS")
+                                Text(model.isWin3xMode ? "No Box Art Found in eXoWin3x" : "No Box Art Found in eXoDOS")
                                     .font(.callout.weight(.medium))
-                                Text("Mount your eXoDOS drive with Images/MS-DOS/Box - Front/ to view original cover art for this title.")
+                                Text(model.isWin3xMode
+                                     ? "Mount your eXoWin3x drive with Images/Windows 3x/Box - Front/ to view original cover art for this title."
+                                     : "Mount your eXoDOS drive with Images/MS-DOS/Box - Front/ to view original cover art for this title.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
@@ -1125,7 +1219,9 @@ struct ContentView: View {
                         Text(allOK ? "Ready to build" : "One-time setup needed")
                             .font(.headline)
                         Text(allOK
-                             ? "eXoDOS folder, \(model.dosBase.shortLabel), and disk tools are ready."
+                             ? (model.isWin3xMode
+                                ? "eXoWin3x folder, MS-DOS 7.1 W3XSTART base, and disk tools are ready."
+                                : "eXoDOS folder, \(model.dosBase.shortLabel), and disk tools are ready.")
                              : "Finish the highlighted items below before building your pack.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1193,9 +1289,14 @@ struct ContentView: View {
                     choosePath(for: .collection)
                 }
                 .controlSize(.small)
+            case "win3xCollection":
+                Button(item.ok ? "Change…" : "Choose Folder…") {
+                    choosePath(for: .win3xCollection)
+                }
+                .controlSize(.small)
             case "dos":
-                if model.dosBase != .freedos || !item.ok {
-                    Button(item.ok ? "Change…" : (model.dosBase == .msdos622 ? "Choose Disks…" : "Choose Boot Disk…")) {
+                if model.isWin3xMode || model.dosBase != .freedos || !item.ok {
+                    Button(item.ok ? "Change…" : ((!model.isWin3xMode && model.dosBase == .msdos622) ? "Choose Disks…" : "Choose Boot Disk…")) {
                         choosePath(for: .dosassets)
                     }
                     .controlSize(.small)
@@ -1293,8 +1394,10 @@ struct ContentView: View {
                 InlineBanner(
                     icon: "checkmark.seal.fill",
                     tint: .green,
-                    title: "Pack ready for \(model.targetCore.shortLabel)!",
-                    message: "\(model.targetCore.installDestinationHint) (\(HostTools.displayPath(packDir)))"
+                    title: model.isWin3xMode ? "Pack ready for MiSTer eXoWin3x / z486!" : "Pack ready for \(model.targetCore.shortLabel)!",
+                    message: model.isWin3xMode
+                        ? "Copy the .vhd file and any cd/ or floppy/ folder to /media/fat/games/Z486/ on your MiSTer SD card. (\(HostTools.displayPath(packDir)))"
+                        : "\(model.targetCore.installDestinationHint) (\(HostTools.displayPath(packDir)))"
                 ) {
                     HStack(spacing: 8) {
                         Button {
@@ -1523,25 +1626,39 @@ struct ContentView: View {
             if !model.collection.isEmpty {
                 panel.directoryURL = URL(fileURLWithPath: model.collection)
             }
+        case .win3xCollection:
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.prompt = "Choose eXoWin3x Folder"
+            panel.message = "Select your main eXoWin3x folder (containing eXo/eXoWin3x)."
+            if !model.win3xCollection.isEmpty {
+                panel.directoryURL = URL(fileURLWithPath: model.win3xCollection)
+            }
         case .dosassets:
             panel.canChooseDirectories = true
-            panel.canChooseFiles = (model.dosBase != .freedos)
-            panel.allowsMultipleSelection = (model.dosBase == .msdos622)
+            panel.canChooseFiles = (model.isWin3xMode || model.dosBase != .freedos)
+            panel.allowsMultipleSelection = (!model.isWin3xMode && model.dosBase == .msdos622)
             panel.allowedContentTypes = [
                 UTType(filenameExtension: "img") ?? .data,
                 UTType(filenameExtension: "ima") ?? .data,
+                UTType(filenameExtension: "zip") ?? .zip,
                 .folder,
             ]
-            switch model.dosBase {
-            case .msdos71:
-                panel.prompt = "Choose Boot Disk"
-                panel.message = "Select your Windows 95 OSR2 Boot.img file, or a folder containing it."
-            case .msdos622:
-                panel.prompt = "Choose MS-DOS 6.22 Disks"
-                panel.message = "Select your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or a folder containing them)."
-            case .freedos:
-                panel.prompt = "Choose FreeDOS Folder"
-                panel.message = "Select a dosassets folder containing freedos/KERNEL.SYS."
+            if model.isWin3xMode {
+                panel.prompt = "Choose Boot Media"
+                panel.message = "Select your Windows 95 OSR2 Boot.img, exowin3x_base.zip, or dos71_base folder."
+            } else {
+                switch model.dosBase {
+                case .msdos71:
+                    panel.prompt = "Choose Boot Disk"
+                    panel.message = "Select your Windows 95 OSR2 Boot.img file, or a folder containing it."
+                case .msdos622:
+                    panel.prompt = "Choose MS-DOS 6.22 Disks"
+                    panel.message = "Select your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or a folder containing them)."
+                case .freedos:
+                    panel.prompt = "Choose FreeDOS Folder"
+                    panel.message = "Select a dosassets folder containing freedos/KERNEL.SYS."
+                }
             }
             if !model.dosassets.isEmpty {
                 panel.directoryURL = URL(fileURLWithPath: model.dosassets)
@@ -2068,6 +2185,11 @@ struct SettingsView: View {
         Section("Locations") {
             settingsPathRow("eXoDOS folder", text: $model.collection, field: .collection)
                 .onChange(of: model.collection) { _, _ in model.save() }
+            settingsPathRow("eXoWin3x folder", text: $model.win3xCollection, field: .win3xCollection)
+                .onChange(of: model.win3xCollection) { _, _ in
+                    model.save()
+                    model.refreshEnvironment()
+                }
             settingsPathRow("DOS boot media", text: $model.dosassets, field: .dosassets)
                 .onChange(of: model.dosassets) { _, _ in model.save() }
             settingsPathRow("Save packs to", text: $model.output, field: .output)
@@ -2113,6 +2235,7 @@ struct SettingsView: View {
                         panel.allowedContentTypes = [
                             UTType(filenameExtension: "img") ?? .data,
                             UTType(filenameExtension: "ima") ?? .data,
+                            UTType(filenameExtension: "zip") ?? .zip,
                             .folder,
                         ]
                     }
