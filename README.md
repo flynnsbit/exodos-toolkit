@@ -45,4 +45,4 @@ Produces a self-contained drag-to-Applications `.dmg` under `macos/ExoDOSToolkit
 cd windows\ExoDOSToolkit
 .\scripts\package-windows.ps1
 ```
-Produces a self-contained portable `eXoDOS-Toolkit-0.1.0-win-x64.zip` (bundling `ExoDOSToolkit.exe`, Python 3.12, `mtools`, `qemu`, `ExoDOSConverter`, `dosforge`, and FreeDOS) under `windows\ExoDOSToolkit\dist\`. A ready-to-enable GitHub Actions `windows-latest` workflow template is included at `windows/ExoDOSToolkit/scripts/github-workflow-build-windows.yml`.
+Produces a self-contained portable `eXoDOS-Toolkit-0.2.0-win-x64.zip` (bundling `ExoDOSToolkit.exe`, Python 3.12, `mtools`, `qemu`, `ExoDOSConverter`, `dosforge`, and FreeDOS) under `windows\ExoDOSToolkit\dist\`. A ready-to-enable GitHub Actions `windows-latest` workflow template is included at `windows/ExoDOSToolkit/scripts/github-workflow-build-windows.yml`.

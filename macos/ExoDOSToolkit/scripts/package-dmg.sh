@@ -120,7 +120,7 @@ rsync -a \
 
 rm -f "$RUNTIME_PY/lib/python3.12/EXTERNALLY-MANAGED"
 "$UV_BIN" pip install --python "$RUNTIME_PY/bin/python3" --break-system-packages \
-  "pyyaml>=6" "pillow>=10" "requests>=2.28" "chardet>=5"
+  "pyyaml>=6" "pillow>=10" "requests>=2.28" "chardet>=5" "py7zr>=0.20"
 
 find "$RUNTIME_PY" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
@@ -153,7 +153,7 @@ echo "==> Verifying bundled tools run self-contained..."
 "$RUNTIME_BIN/qemu-img" --version | head -1
 "$RUNTIME_BIN/qemu-system-i386" --version | head -1
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$APP/Contents/Resources/ExoDOSConverter:$APP/Contents/Resources/dosforge/src" \
-  "$RUNTIME_PY/bin/python3" -c "import yaml, PIL, requests, chardet, packcli.build, packcli.win3x, dosforge; print('Bundled Python OK')"
+  "$RUNTIME_PY/bin/python3" -c "import yaml, PIL, requests, chardet, py7zr, packcli.build, packcli.win3x, dosforge; print('Bundled Python OK')"
 find "$APP/Contents/Resources" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
 echo "==> Signing app bundle..."
@@ -176,18 +176,20 @@ eXoDOS Toolkit for macOS
    (If macOS says the app cannot be verified on an unsigned build,
     Right-Click the app and choose Open, or run in Terminal:
     xattr -cr "/Applications/eXoDOS Toolkit.app")
-3. Choose your eXoDOS folder.
-4. Pick your target hardware (MiSTer AO486/PCXT, or Retro PC with
-   PicoGUS, PicoMEM, PicoIDE, or ZuluIDE) and DOS base:
+3. Choose your eXoDOS and/or eXoWin3x folder (toggle between eXoDOS and
+   eXoWin3x right at the top of the sidebar).
+4. Pick your target hardware (MiSTer AO486 / z486 / eXoWin3x / PCXT, or
+   Retro PC with PicoGUS, PicoMEM, PicoIDE, or ZuluIDE) and DOS base:
    - MS-DOS 7.1 (Win95 OSR2, FAT32): Choose your Windows 95 OSR2 Boot.img
-     file (not bundled). Best compatibility and no 2 GB disk limit.
-   - FreeDOS (Built-in, FAT32): Ready immediately with no floppy needed.
+     file (not bundled). Best compatibility, no 2 GB disk limit, and
+     automatically W3XSTART-patched for eXoWin3x Windows 3.1 packs.
+   - FreeDOS (Built-in, FAT32): Ready immediately for eXoDOS with no floppy.
    - MS-DOS 6.22 (FAT16): Choose your MS-DOS 6.22 Disk1-Disk3 .img files
      (limited to ~1.9 GB max VHD size).
 5. Pick one or more games and click Build Pack.
 6. Copy the finished .vhd and cd/ (or floppy/) folders to your MiSTer SD card
-   (/media/fat/games/AO486/) or your retro PC storage (PicoMEM / PicoGUS /
-   PicoIDE / ZuluIDE).
+   (/media/fat/games/AO486/ for DOS or /media/fat/games/Z486/ for eXoWin3x)
+   or your retro PC storage (PicoMEM / PicoGUS / PicoIDE / ZuluIDE).
 EOF
 
 rm -f "$DMG_PATH"

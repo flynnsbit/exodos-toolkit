@@ -15,7 +15,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "0.2.0",
     [string]$ConverterDir = "$HOME\Projects\ExoDOSConverter",
     [string]$DosforgeDir = "$HOME\Projects\dosforge",
     [string]$QemuDir = "C:\Program Files\qemu",
@@ -143,10 +143,12 @@ eXoDOS Toolkit for Windows (x64)
 1. Extract this folder anywhere (e.g., C:\Tools\eXoDOS-Toolkit\).
 2. Double-click ExoDOSToolkit.exe — Python 3.12, mtools, QEMU, ExoDOSConverter,
    dosforge, MyMenu, and FreeDOS are all bundled (no installer or admin needed).
-3. Follow the Setup Wizard to point at your eXoDOS v6 folder and pick your
-   target hardware (MiSTer FPGA AO486/PCXT or Retro PC with PicoGUS / PicoMEM /
-   PicoIDE / ZuluIDE) and DOS base (FreeDOS built-in, MS-DOS 7.1, or MS-DOS 6.22).
-4. Pick games, preview 1990s ANSI art & Box Art, and click Build Pack.
+3. Follow the Setup Wizard to point at your eXoDOS v6 and/or eXoWin3x folder
+   and pick your target hardware (MiSTer FPGA AO486 / z486 / eXoWin3x / PCXT
+   or Retro PC with PicoGUS / PicoMEM / PicoIDE / ZuluIDE) and DOS base
+   (FreeDOS built-in, MS-DOS 7.1, or MS-DOS 6.22).
+4. Toggle between eXoDOS and eXoWin3x in the sidebar, pick games, preview
+   1990s ANSI art & Box Art, and click Build Pack.
 "@ | Set-Content -Encoding UTF8 (Join-Path $StageDir "Read Me.txt")
 
 Write-Host "==> Verifying bundled Python + Converter + dosforge + native tools..."

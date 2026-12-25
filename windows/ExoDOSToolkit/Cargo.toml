@@ -1,8 +1,8 @@
 [package]
 name = "exodos-toolkit"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Native Rust GUI for eXoDOS Toolkit — build bootable MS-DOS VHD packs for MiSTer FPGA and retro PCs"
+description = "Native Rust GUI for eXoDOS Toolkit — build bootable MS-DOS and eXoWin3x Windows 3.1 VHD packs for MiSTer FPGA and retro PCs"
 
 [[bin]]
 name = "ExoDOSToolkit"
