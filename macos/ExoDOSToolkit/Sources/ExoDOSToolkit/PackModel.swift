@@ -358,6 +358,11 @@ enum BuildOutcome: Equatable {
 @MainActor
 final class PackModel: ObservableObject {
     @Published var collectionMode: CollectionMode
+    @Published var outputFormat: OutputFormat
+    @Published var directZipCacheGb: Int
+    @Published var directZipConfigureIni: Bool
+    @Published var directZipSkipExisting: Bool
+    @Published var directZipPrune: Bool
     @Published var converter: String
     @Published var collection: String
     @Published var win3xCollection: String
@@ -410,6 +415,7 @@ final class PackModel: ObservableObject {
                 if filterMode == .selected {
                     recomputeFiltered()
                 }
+                scheduleDirectZipEstimate()
             }
         }
     }
@@ -431,7 +437,12 @@ final class PackModel: ObservableObject {
     @Published var detectedExoWin3xPaths: [String] = []
     @Published var detectedWin95BootPaths: [String] = []
     @Published var detectedMisterDestinations: [String] = []
+    @Published var detectedMisterSdRoots: [DetectedMisterSdRoot] = []
+    @Published var directZipEstimate: DirectZipEstimate?
+    @Published var directZipEstimating = false
     private var savedSelectionByMode: [CollectionMode: Set<String>] = [:]
+    private var directZipEstimateWorkItem: DispatchWorkItem?
+    private var directZipEstimateReqID: Int = 0
     @Published var misterCopyStatus: String?
     @Published var isCopyingToMister = false
 
@@ -555,6 +566,12 @@ final class PackModel: ObservableObject {
             win3xCollection = win3xAuto.first(where: { HostTools.win3xCollectionZipsDir($0) != nil }) ?? ""
         }
         collectionMode = CollectionMode(rawValue: defaults.string(forKey: "collectionMode") ?? "") ?? .exodos
+        outputFormat = OutputFormat(rawValue: defaults.string(forKey: "outputFormat") ?? "") ?? .vhd
+        let storedDzCache = defaults.integer(forKey: "directZipCacheGb")
+        directZipCacheGb = [16, 32, 64, 128].contains(storedDzCache) ? storedDzCache : 32
+        directZipConfigureIni = (defaults.object(forKey: "directZipConfigureIni") as? Bool) ?? true
+        directZipSkipExisting = (defaults.object(forKey: "directZipSkipExisting") as? Bool) ?? true
+        directZipPrune = defaults.bool(forKey: "directZipPrune")
         win3xStreamVhdMb = defaults.integer(forKey: "win3xStreamVhdMb")
         win3xResumeBuild = defaults.bool(forKey: "win3xResumeBuild")
 
@@ -617,6 +634,11 @@ final class PackModel: ObservableObject {
     func save() {
         let defaults = UserDefaults.standard
         defaults.set(collectionMode.rawValue, forKey: "collectionMode")
+        defaults.set(outputFormat.rawValue, forKey: "outputFormat")
+        defaults.set(directZipCacheGb, forKey: "directZipCacheGb")
+        defaults.set(directZipConfigureIni, forKey: "directZipConfigureIni")
+        defaults.set(directZipSkipExisting, forKey: "directZipSkipExisting")
+        defaults.set(directZipPrune, forKey: "directZipPrune")
         defaults.set(converter, forKey: "converter")
         defaults.set(collection, forKey: "collection")
         defaults.set(win3xCollection, forKey: "win3xCollection")
@@ -1144,10 +1166,141 @@ final class PackModel: ObservableObject {
         collectionMode == .exowin3x
     }
 
+    var isDirectZipMode: Bool {
+        outputFormat == .directZip
+    }
+
     var activeCollectionPath: String {
         isWin3xMode
             ? HostTools.normalizeWin3xCollectionRoot(win3xCollection)
             : HostTools.normalizeCollectionRoot(collection)
+    }
+
+    func switchOutputFormat(_ format: OutputFormat) {
+        guard format != outputFormat, !running else { return }
+        outputFormat = format
+        buildOutcome = .idle
+        misterCopyStatus = nil
+        save()
+        refreshEnvironment()
+        scheduleDirectZipEstimate()
+    }
+
+    func scheduleDirectZipEstimate() {
+        directZipEstimateWorkItem?.cancel()
+        guard isDirectZipMode else {
+            directZipEstimate = nil
+            directZipEstimating = false
+            return
+        }
+        guard !selection.isEmpty else {
+            directZipEstimate = nil
+            directZipEstimating = false
+            return
+        }
+        let colRoot = activeCollectionPath
+        guard !colRoot.isEmpty, let python = HostTools.findPython() else {
+            directZipEstimate = nil
+            directZipEstimating = false
+            return
+        }
+        let scriptCheck = URL(fileURLWithPath: converter).appendingPathComponent("packcli/direct_zip.py").path
+        guard FileManager.default.fileExists(atPath: scriptCheck) else {
+            directZipEstimate = nil
+            directZipEstimating = false
+            return
+        }
+
+        directZipEstimateReqID += 1
+        let reqID = directZipEstimateReqID
+        directZipEstimating = true
+
+        let colType = collectionMode.rawValue
+        let outDir = output
+        let pack = effectivePackName
+        let cacheGb = directZipCacheGb
+        let convDir = converter
+        let titlesText = selectedGames.map(\.title).joined(separator: "\n") + "\n"
+
+        let item = DispatchWorkItem { [weak self] in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: python)
+                proc.arguments = [
+                    "-m", "packcli", "direct-zip-estimate",
+                    "--collection", colRoot,
+                    "--collection-type", colType,
+                    "--output", outDir,
+                    "--pack-name", pack,
+                    "--cache-gb", "\(cacheGb)",
+                ]
+                proc.currentDirectoryURL = URL(fileURLWithPath: convDir)
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = HostTools.pathEnvironment()
+                env["PYTHONPATH"] = convDir
+                proc.environment = env
+
+                let inPipe = Pipe()
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                proc.standardInput = inPipe
+                proc.standardOutput = outPipe
+                proc.standardError = errPipe
+
+                do {
+                    try proc.run()
+                    if let data = titlesText.data(using: .utf8) {
+                        inPipe.fileHandleForWriting.write(data)
+                    }
+                    try? inPipe.fileHandleForWriting.close()
+                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    proc.waitUntilExit()
+
+                    var parsed: DirectZipEstimate? = nil
+                    if proc.terminationStatus == 0,
+                       let obj = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+                        func int64Val(_ k: String) -> Int64 {
+                            if let n = obj[k] as? NSNumber { return n.int64Value }
+                            return 0
+                        }
+                        let freeOpt: Int64? = (obj["dest_free_bytes"] as? NSNumber)?.int64Value
+                        parsed = DirectZipEstimate(
+                            requestedCount: (obj["requested_count"] as? Int) ?? 0,
+                            matchedCount: (obj["matched_count"] as? Int) ?? 0,
+                            missingCount: (obj["missing_count"] as? Int) ?? 0,
+                            missingTitles: (obj["missing_titles"] as? [String]) ?? [],
+                            confFoundCount: (obj["conf_found_count"] as? Int) ?? 0,
+                            oversizedFat32Count: (obj["oversized_fat32_count"] as? Int) ?? 0,
+                            totalZipBytes: int64Val("total_zip_bytes"),
+                            alreadyPresentCount: (obj["already_present_count"] as? Int) ?? 0,
+                            bytesToCopy: int64Val("bytes_to_copy"),
+                            cacheGb: (obj["cache_gb"] as? Int) ?? cacheGb,
+                            cacheBytes: int64Val("cache_bytes"),
+                            recommendedTotalBytes: int64Val("recommended_total_bytes"),
+                            destMode: (obj["dest_mode"] as? String) ?? "staging_folder",
+                            destExportRoot: (obj["dest_export_root"] as? String) ?? "",
+                            destGamesDir: (obj["dest_games_dir"] as? String) ?? "",
+                            destSdRoot: (obj["dest_sd_root"] as? String) ?? "",
+                            destFreeBytes: freeOpt,
+                            fitsCopy: (obj["fits_copy"] as? Bool) ?? true,
+                            fitsWithCache: (obj["fits_with_cache"] as? Bool) ?? true
+                        )
+                    }
+                    Task { @MainActor in
+                        guard let self, self.directZipEstimateReqID == reqID else { return }
+                        self.directZipEstimate = parsed
+                        self.directZipEstimating = false
+                    }
+                } catch {
+                    Task { @MainActor in
+                        guard let self, self.directZipEstimateReqID == reqID else { return }
+                        self.directZipEstimating = false
+                    }
+                }
+            }
+        }
+        directZipEstimateWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
     func switchCollectionMode(_ newMode: CollectionMode) {
@@ -1176,6 +1329,7 @@ final class PackModel: ObservableObject {
         save()
         reloadCatalog()
         refreshEnvironment()
+        scheduleDirectZipEstimate()
     }
 
     var csvPath: String {
@@ -1231,7 +1385,10 @@ final class PackModel: ObservableObject {
 
     func refreshEnvironment() {
         pythonPath = HostTools.findPython() ?? ""
-        if isWin3xMode {
+        if isDirectZipMode {
+            // Direct-ZIP copies untouched .zip + dosbox.conf directly — zero qemu/mtools/cabextract needed.
+            missingTools = []
+        } else if isWin3xMode {
             let bootStatus = HostTools.win3xBootBaseStatus(dosassets: dosassets, converter: converter)
             let needsQemu = bootStatus.detail.contains("Boot.img")
             let req = needsQemu ? HostTools.requiredTools(for: .msdos71) : ["mformat", "mcopy", "mmd", "mattrib"]
@@ -1240,6 +1397,7 @@ final class PackModel: ObservableObject {
             missingTools = HostTools.requiredTools(for: dosBase).filter { HostTools.locate($0) == nil }
         }
         refreshAutoDetections()
+        scheduleDirectZipEstimate()
     }
 
     func refreshAutoDetections() {
@@ -1317,6 +1475,7 @@ final class PackModel: ObservableObject {
             }
         }
         detectedMisterDestinations = misterDests
+        detectedMisterSdRoots = HostTools.detectMisterSdRoots()
     }
 
     func applyWin3xStarterPack(_ preset: Win3xStarterPackPreset) {
@@ -1383,35 +1542,105 @@ final class PackModel: ObservableObject {
         let fm = FileManager.default
         let srcURL = URL(fileURLWithPath: packDir)
         let dstRoot = URL(fileURLWithPath: destinationFolder)
+        let isDirectZipOverlay = fm.fileExists(atPath: srcURL.appendingPathComponent("direct_zip_manifest.json").path)
+            && fm.fileExists(atPath: srcURL.appendingPathComponent("games").path)
+        let convDir = converter
+        let pyBin = HostTools.findPython()
+        let cacheGb = directZipCacheGb
+        let applyIni = directZipConfigureIni
+
         isCopyingToMister = true
-        misterCopyStatus = "Copying pack files to \(HostTools.displayPath(destinationFolder))…"
+        misterCopyStatus = isDirectZipOverlay
+            ? "Copying Direct-ZIP overlay to \(HostTools.displayPath(destinationFolder))…"
+            : "Copying pack files to \(HostTools.displayPath(destinationFolder))…"
 
         DispatchQueue.global(qos: .userInitiated).async {
+            let bgFm = FileManager.default
             do {
-                try fm.createDirectory(at: dstRoot, withIntermediateDirectories: true)
-                let items = try fm.contentsOfDirectory(at: srcURL, includingPropertiesForKeys: nil)
+                try bgFm.createDirectory(at: dstRoot, withIntermediateDirectories: true)
                 var copiedCount = 0
+
+                if isDirectZipOverlay {
+                    func mergeTree(from srcDir: URL, to dstDir: URL, fm localFm: FileManager) throws {
+                        try localFm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+                        let children = try localFm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: nil)
+                        for child in children where !child.lastPathComponent.hasPrefix(".") {
+                            var isDir: ObjCBool = false
+                            localFm.fileExists(atPath: child.path, isDirectory: &isDir)
+                            let target = dstDir.appendingPathComponent(child.lastPathComponent)
+                            if isDir.boolValue {
+                                try mergeTree(from: child, to: target, fm: localFm)
+                            } else {
+                                if localFm.fileExists(atPath: target.path) {
+                                    let sSize = (try? localFm.attributesOfItem(atPath: child.path)[.size] as? NSNumber)?.int64Value ?? -1
+                                    let dSize = (try? localFm.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value ?? -2
+                                    if sSize > 0 && sSize == dSize {
+                                        continue
+                                    }
+                                    try localFm.removeItem(at: target)
+                                }
+                                try localFm.copyItem(at: child, to: target)
+                                copiedCount += 1
+                            }
+                        }
+                    }
+
+                    // Support copying either to SD root (/Volumes/MISTER) or to games/Z486
+                    let srcGames = srcURL.appendingPathComponent("games")
+                    let dstNameLow = dstRoot.lastPathComponent.lowercased()
+                    if dstNameLow == "z486" {
+                        try mergeTree(from: srcGames.appendingPathComponent("Z486"), to: dstRoot, fm: bgFm)
+                    } else if dstNameLow == "games" {
+                        try mergeTree(from: srcGames, to: dstRoot, fm: bgFm)
+                    } else {
+                        try mergeTree(from: srcGames, to: dstRoot.appendingPathComponent("games"), fm: bgFm)
+                    }
+
+                    var iniNote = ""
+                    if applyIni, HostTools.isMisterSdRoot(dstRoot.path), let python = pyBin {
+                        let p = Process()
+                        p.executableURL = URL(fileURLWithPath: python)
+                        p.arguments = ["-m", "packcli", "direct-zip-apply-ini", "--sd-root", dstRoot.path, "--cache-gb", "\(cacheGb)"]
+                        p.currentDirectoryURL = URL(fileURLWithPath: convDir)
+                        var env = ProcessInfo.processInfo.environment
+                        env["PYTHONPATH"] = convDir
+                        p.environment = env
+                        try? p.run()
+                        p.waitUntilExit()
+                        if p.terminationStatus == 0 {
+                            iniNote = " + updated downloader.ini & MiSTer.ini"
+                        }
+                    }
+
+                    Task { @MainActor in
+                        self.isCopyingToMister = false
+                        self.misterCopyStatus = "Copied \(copiedCount) file(s) to \(HostTools.displayPath(destinationFolder))\(iniNote)!"
+                    }
+                    return
+                }
+
+                let items = try bgFm.contentsOfDirectory(at: srcURL, includingPropertiesForKeys: nil)
                 for item in items {
                     let name = item.lastPathComponent
                     if name.hasPrefix(".") { continue }
                     let ext = item.pathExtension.lowercased()
                     var isDir: ObjCBool = false
-                    fm.fileExists(atPath: item.path, isDirectory: &isDir)
+                    bgFm.fileExists(atPath: item.path, isDirectory: &isDir)
                     let shouldCopy = ext == "vhd" || ext == "img" || (isDir.boolValue && ["cd", "floppy", "bootdisk"].contains(name.lowercased()))
                     guard shouldCopy else { continue }
                     let target = dstRoot.appendingPathComponent(name)
                     if isDir.boolValue {
-                        try fm.createDirectory(at: target, withIntermediateDirectories: true)
-                        let subItems = try fm.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)
+                        try bgFm.createDirectory(at: target, withIntermediateDirectories: true)
+                        let subItems = try bgFm.contentsOfDirectory(at: item, includingPropertiesForKeys: nil)
                         for sub in subItems where !sub.lastPathComponent.hasPrefix(".") {
                             let subTarget = target.appendingPathComponent(sub.lastPathComponent)
-                            if fm.fileExists(atPath: subTarget.path) { try fm.removeItem(at: subTarget) }
-                            try fm.copyItem(at: sub, to: subTarget)
+                            if bgFm.fileExists(atPath: subTarget.path) { try bgFm.removeItem(at: subTarget) }
+                            try bgFm.copyItem(at: sub, to: subTarget)
                             copiedCount += 1
                         }
                     } else {
-                        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-                        try fm.copyItem(at: item, to: target)
+                        if bgFm.fileExists(atPath: target.path) { try bgFm.removeItem(at: target) }
+                        try bgFm.copyItem(at: item, to: target)
                         copiedCount += 1
                     }
                 }
@@ -1871,6 +2100,16 @@ final class PackModel: ObservableObject {
     var expectedPackPreviewPath: String {
         let outDisplay = HostTools.displayPath(output)
         let folder = sanitizedOutputName
+        if isDirectZipMode {
+            if let est = directZipEstimate, !est.destGamesDir.isEmpty {
+                return HostTools.displayPath(est.destGamesDir)
+            }
+            let sub = isWin3xMode ? "eXoWin3x" : "eXoDOS"
+            if HostTools.isMisterSdRoot(output) {
+                return "\(outDisplay)/games/Z486/\(sub)/"
+            }
+            return "\(outDisplay)/direct_zip/\(folder)/games/Z486/\(sub)/"
+        }
         let sub = isWin3xMode ? "exowin3x" : "ao486"
         return "\(outDisplay)/\(sub)/\(folder)/\(folder).vhd"
     }
@@ -1893,15 +2132,17 @@ final class PackModel: ObservableObject {
                 technicalDetail: zipsPath
             ))
 
-            // 2. MS-DOS 7.1 W3XSTART boot base
-            let bootStatus = HostTools.win3xBootBaseStatus(dosassets: dosassets, converter: converter)
-            items.append(PreflightItem(
-                id: "dos",
-                title: "MS-DOS 7.1 W3XSTART base",
-                ok: bootStatus.ok,
-                detail: bootStatus.detail,
-                technicalDetail: bootStatus.technical
-            ))
+            if !isDirectZipMode {
+                // 2. MS-DOS 7.1 W3XSTART boot base
+                let bootStatus = HostTools.win3xBootBaseStatus(dosassets: dosassets, converter: converter)
+                items.append(PreflightItem(
+                    id: "dos",
+                    title: "MS-DOS 7.1 W3XSTART base",
+                    ok: bootStatus.ok,
+                    detail: bootStatus.detail,
+                    technicalDetail: bootStatus.technical
+                ))
+            }
         } else {
             // 1. eXoDOS collection
             let normalizedCol = HostTools.normalizeCollectionRoot(collection)
@@ -1917,74 +2158,78 @@ final class PackModel: ObservableObject {
                 technicalDetail: collectionOK ? exoPath : nil
             ))
 
-            // 2. DOS boot media (adapts to selected DOS base)
-            switch dosBase {
-            case .msdos71:
-                if let image = HostTools.msdos71BootImage(dosassets: dosassets) {
-                    items.append(PreflightItem(
-                        id: "dos",
-                        title: "DOS 7.1 boot disk",
-                        ok: true,
-                        detail: URL(fileURLWithPath: image).lastPathComponent,
-                        technicalDetail: HostTools.displayPath(image)
-                    ))
-                } else {
-                    items.append(PreflightItem(
-                        id: "dos",
-                        title: "DOS 7.1 boot disk",
-                        ok: false,
-                        detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).",
-                        technicalDetail: nil
-                    ))
-                }
-            case .freedos:
-                if let fdRoot = HostTools.freedosAssetsRoot(dosassets: dosassets) {
-                    items.append(PreflightItem(
-                        id: "dos",
-                        title: "FreeDOS boot files",
-                        ok: true,
-                        detail: "Built-in FreeDOS ready (no floppy needed)",
-                        technicalDetail: HostTools.displayPath(fdRoot)
-                    ))
-                } else {
-                    items.append(PreflightItem(
-                        id: "dos",
-                        title: "FreeDOS boot files",
-                        ok: false,
-                        detail: "Choose a folder containing a freedos/ directory with KERNEL.SYS.",
-                        technicalDetail: nil
-                    ))
-                }
-            case .msdos622:
-                if let found = HostTools.msdos622BootImage(dosassets: dosassets) {
-                    items.append(PreflightItem(
-                        id: "dos",
-                        title: "MS-DOS 6.22 install disks",
-                        ok: true,
-                        detail: "\(found.diskCount) disk \(found.diskCount == 1 ? "image" : "images") found (FAT16 · ≤ 1.9 GB)",
-                        technicalDetail: HostTools.displayPath(found.root)
-                    ))
-                } else {
-                    items.append(PreflightItem(
-                        id: "dos",
-                        title: "MS-DOS 6.22 install disks",
-                        ok: false,
-                        detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or folder containing them).",
-                        technicalDetail: nil
-                    ))
+            if !isDirectZipMode {
+                // 2. DOS boot media (adapts to selected DOS base)
+                switch dosBase {
+                case .msdos71:
+                    if let image = HostTools.msdos71BootImage(dosassets: dosassets) {
+                        items.append(PreflightItem(
+                            id: "dos",
+                            title: "DOS 7.1 boot disk",
+                            ok: true,
+                            detail: URL(fileURLWithPath: image).lastPathComponent,
+                            technicalDetail: HostTools.displayPath(image)
+                        ))
+                    } else {
+                        items.append(PreflightItem(
+                            id: "dos",
+                            title: "DOS 7.1 boot disk",
+                            ok: false,
+                            detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).",
+                            technicalDetail: nil
+                        ))
+                    }
+                case .freedos:
+                    if let fdRoot = HostTools.freedosAssetsRoot(dosassets: dosassets) {
+                        items.append(PreflightItem(
+                            id: "dos",
+                            title: "FreeDOS boot files",
+                            ok: true,
+                            detail: "Built-in FreeDOS ready (no floppy needed)",
+                            technicalDetail: HostTools.displayPath(fdRoot)
+                        ))
+                    } else {
+                        items.append(PreflightItem(
+                            id: "dos",
+                            title: "FreeDOS boot files",
+                            ok: false,
+                            detail: "Choose a folder containing a freedos/ directory with KERNEL.SYS.",
+                            technicalDetail: nil
+                        ))
+                    }
+                case .msdos622:
+                    if let found = HostTools.msdos622BootImage(dosassets: dosassets) {
+                        items.append(PreflightItem(
+                            id: "dos",
+                            title: "MS-DOS 6.22 install disks",
+                            ok: true,
+                            detail: "\(found.diskCount) disk \(found.diskCount == 1 ? "image" : "images") found (FAT16 · ≤ 1.9 GB)",
+                            technicalDetail: HostTools.displayPath(found.root)
+                        ))
+                    } else {
+                        items.append(PreflightItem(
+                            id: "dos",
+                            title: "MS-DOS 6.22 install disks",
+                            ok: false,
+                            detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files (or folder containing them).",
+                            technicalDetail: nil
+                        ))
+                    }
                 }
             }
         }
 
-        // 3. Disk creation tools + Python runtime (unified for non-developers)
-        let toolsReady = missingTools.isEmpty && !pythonPath.isEmpty
+        // 3. Disk creation tools + Python runtime (Direct-ZIP only needs Python!)
+        let toolsReady = isDirectZipMode ? !pythonPath.isEmpty : (missingTools.isEmpty && !pythonPath.isEmpty)
         if toolsReady {
             items.append(PreflightItem(
                 id: "tools",
-                title: "Disk creation tools",
+                title: isDirectZipMode ? "Python runtime" : "Disk creation tools",
                 ok: true,
-                detail: "Installed and ready",
-                technicalDetail: "Python: \(HostTools.displayPath(pythonPath)) · qemu, mtools, cabextract"
+                detail: isDirectZipMode ? "Ready (no Boot.img or qemu/mtools needed)" : "Installed and ready",
+                technicalDetail: isDirectZipMode
+                    ? "Python: \(HostTools.displayPath(pythonPath))"
+                    : "Python: \(HostTools.displayPath(pythonPath)) · qemu, mtools, cabextract"
             ))
         } else if isInstallingTools {
             items.append(PreflightItem(
@@ -2010,8 +2255,10 @@ final class PackModel: ObservableObject {
         // 4. Bundled converter engine (only surfaced prominently if broken)
         let packcli = URL(fileURLWithPath: converter).appendingPathComponent("packcli/__main__.py").path
         let w3xBuilder = URL(fileURLWithPath: converter).appendingPathComponent("scripts/win3x_pack_builder.py").path
+        let dzExporter = URL(fileURLWithPath: converter).appendingPathComponent("packcli/direct_zip.py").path
         let converterOK = FileManager.default.fileExists(atPath: packcli)
-            && (!isWin3xMode || FileManager.default.fileExists(atPath: w3xBuilder))
+            && (!isDirectZipMode || FileManager.default.fileExists(atPath: dzExporter))
+            && (!isWin3xMode || isDirectZipMode || FileManager.default.fileExists(atPath: w3xBuilder))
         items.append(PreflightItem(
             id: "converter",
             title: "Pack engine",
@@ -2156,6 +2403,11 @@ final class PackModel: ObservableObject {
         let yaml = recipeYAML(
             name: name,
             collectionType: collectionMode.rawValue,
+            outputFormat: outputFormat.rawValue,
+            directZipCacheGb: directZipCacheGb,
+            directZipConfigureIni: directZipConfigureIni,
+            directZipSkipExisting: directZipSkipExisting,
+            directZipPrune: directZipPrune,
             games: titles,
             launcher: launcher,
             target: isWin3xMode ? "mister" : targetCore.recipeTarget,
@@ -2184,7 +2436,12 @@ final class PackModel: ObservableObject {
         }
 
         append("Pack: \(name) (\(titles.count) \(titles.count == 1 ? "game" : "games"))\n")
-        if isWin3xMode {
+        if isDirectZipMode {
+            let coreName = isWin3xMode ? "eXoWin3x" : "eXoDOS"
+            append("Target: MiSTer FPGA — \(coreName) Direct-ZIP Core (z486 + MiSTer_exo)\n")
+            append("Mode: Untouched .zip archives + \(isWin3xMode ? "!win3x" : "!dos")/dosbox.conf (cache: \(directZipCacheGb) GB)\n")
+            append("Destination: \(expectedPackPreviewPath)\n\n")
+        } else if isWin3xMode {
             append("Target: MiSTer FPGA — eXoWin3x / z486 (S3 Vision864 + SB16)\n")
             append("Mode: Windows 3.1 FAT32 VHD (MS-DOS 7.1 W3XSTART + MyMenu)\n")
             let streamNote = win3xStreamVhdMb > 0 ? "\(win3xStreamVhdMb) MB streaming VHD" : "Auto-sized FAT32 VHD"
@@ -2197,7 +2454,7 @@ final class PackModel: ObservableObject {
             append("\(dosBase.shortLabel) · \(audioMode.shortLabel) · ~\(saveBufferPercent)% free space · \(generateReadmeAns ? readmePreviewStyle.shortLabel : "No README") · external CD/floppy media\n\n")
         }
 
-        if generateReadmeAns && autoGenerateAiAnsiOnBuild {
+        if !isDirectZipMode && generateReadmeAns && autoGenerateAiAnsiOnBuild {
             if canAutoGenerateAiAnsi {
                 runBatchAiAnsiThenBuild(
                     games: selectedGames,
@@ -2570,7 +2827,11 @@ final class PackModel: ObservableObject {
                     buildOutcome = .running(phase: "Verifying installed tools…")
                 }
             } else {
-                if line.contains("Loading metadatas") {
+                if line.contains("] Copying ") || line.contains("] Reusing ") {
+                    buildOutcome = .running(phase: line)
+                } else if line.contains("Updating MiSTer downloader.ini") {
+                    buildOutcome = .running(phase: "Updating downloader.ini & MiSTer.ini…")
+                } else if line.contains("Loading metadatas") {
                     buildOutcome = .running(phase: "Loading eXoDOS metadata…")
                 } else if line.contains("Preparing MS-DOS 7.1 W3XSTART") {
                     buildOutcome = .running(phase: "Preparing MS-DOS 7.1 W3XSTART boot base…")
@@ -2707,6 +2968,11 @@ final class PackModel: ObservableObject {
     private func recipeYAML(
         name: String,
         collectionType: String = "exodos",
+        outputFormat: String = "vhd",
+        directZipCacheGb: Int = 32,
+        directZipConfigureIni: Bool = true,
+        directZipSkipExisting: Bool = true,
+        directZipPrune: Bool = false,
         games: [String],
         launcher: String,
         target: String,
@@ -2728,6 +2994,7 @@ final class PackModel: ObservableObject {
             "# eXoDOS Toolkit recipe.",
             "name: \(yamlQuote(name))",
             "collection_type: \(collectionType)",
+            "output_format: \(outputFormat)",
             "collection: \(yamlQuote(collection))",
             "output: \(yamlQuote(output))",
             "dosassets: \(yamlQuote(dosassets))",
@@ -2738,6 +3005,7 @@ final class PackModel: ObservableObject {
         }
         lines.append(contentsOf: [
             "options:",
+            "  output_format: \(outputFormat)",
             "  launcher: \(launcher)",
             "  target: \(target)",
             "  audio: \(audio)",
@@ -2750,6 +3018,12 @@ final class PackModel: ObservableObject {
             "  overlay_delay: \(String(format: "%g", max(0.5, overlayDelay)))",
             "  save_buffer_percent: \(saveBufferPercent)",
         ])
+        if outputFormat == "direct_zip" {
+            lines.append("  direct_zip_cache_gb: \(max(4, directZipCacheGb))")
+            lines.append("  direct_zip_configure_ini: \(directZipConfigureIni ? "true" : "false")")
+            lines.append("  direct_zip_skip_existing: \(directZipSkipExisting ? "true" : "false")")
+            lines.append("  direct_zip_prune: \(directZipPrune ? "true" : "false")")
+        }
         if collectionType == "exowin3x" {
             lines.append("  win3x_stream_vhd_mb: \(max(0, win3xStreamVhdMb))")
             lines.append("  win3x_resume: \(win3xResume ? "true" : "false")")

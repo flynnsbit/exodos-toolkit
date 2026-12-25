@@ -159,7 +159,7 @@ $env:PYTHONPATH = "$ConvDest;$DosforgeDest"
 $savedPath = $env:PATH
 $env:PATH = "$RuntimeBin;$RuntimePy;$env:SystemRoot\System32;$env:SystemRoot"
 try {
-    & $BundledPy -c "import yaml, PIL, requests, chardet, py7zr, packcli.build, packcli.win3x, dosforge, ansi_studio, mistereadmeans; print('Bundled Windows Python OK')"
+    & $BundledPy -c "import yaml, PIL, requests, chardet, py7zr, packcli.build, packcli.win3x, packcli.direct_zip, dosforge, ansi_studio, mistereadmeans; print('Bundled Windows Python OK')"
     if ($LASTEXITCODE -ne 0) { throw "Bundled Windows Python verification failed ($LASTEXITCODE)" }
 
     foreach ($reqExe in @("mcopy.exe", "mformat.exe", "mmd.exe", "mdir.exe", "qemu-img.exe", "qemu-system-i386.exe")) {

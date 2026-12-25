@@ -1,8 +1,9 @@
 //! Main split-view UI matching macOS `ContentView.swift` 1:1.
 
 use crate::catalog::{
-    CdFilterMode, CollectionMode, CuratedListFilter, DosBase, HostTools, ReadmePreviewStyle,
-    SingleGameLaunchMode, StarterPackPreset, TargetCore, Win3xStarterPackPreset, Win3xStreamVhdSize,
+    format_bytes, CdFilterMode, CollectionMode, CuratedListFilter, DirectZipCachePreset, DosBase,
+    HostTools, OutputFormat, ReadmePreviewStyle, SingleGameLaunchMode, StarterPackPreset,
+    TargetCore, Win3xStarterPackPreset, Win3xStreamVhdSize,
 };
 use crate::model::{format_num, BuildOutcome, PackModel, PreviewTab};
 use crate::theme::{
@@ -346,6 +347,7 @@ pub fn draw_sidebar(ctx: &egui::Context, model: &mut PackModel) {
                                         .clicked()
                                     {
                                         model.deselect_shown();
+                                        model.request_direct_zip_estimate();
                                     }
                                 } else if ui
                                     .add(
@@ -359,6 +361,7 @@ pub fn draw_sidebar(ctx: &egui::Context, model: &mut PackModel) {
                                     .clicked()
                                 {
                                     model.select_shown();
+                                    model.request_direct_zip_estimate();
                                 }
                             }
                         });
@@ -562,6 +565,7 @@ pub fn draw_sidebar(ctx: &egui::Context, model: &mut PackModel) {
                                     model.show_selected_only = false;
                                     model.filter_dirty = true;
                                 }
+                                model.request_direct_zip_estimate();
                             }
                         });
                     });
@@ -834,7 +838,7 @@ pub fn draw_detail_pane(ctx: &egui::Context, model: &mut PackModel) {
 
                         draw_pack_overview_card(ui, model);
                         draw_pack_output_card(ui, model);
-                        if model.settings.generate_readme_ans {
+                        if !model.is_direct_zip_mode() && model.settings.generate_readme_ans {
                             draw_ansi_preview_card(ui, model);
                         }
                         draw_readiness_card(ui, model);
@@ -852,6 +856,15 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (lbl, col) = if model.selection.is_empty() {
                     ("No games picked".to_string(), theme::TEXT_SECONDARY)
+                } else if model.is_direct_zip_mode() {
+                    (
+                        format!(
+                            "Direct-ZIP SD · {} {}",
+                            model.selection.len(),
+                            if model.selection.len() == 1 { "Game" } else { "Games" }
+                        ),
+                        theme::TEAL,
+                    )
                 } else if model.is_win3x_mode() {
                     (
                         format!(
@@ -967,6 +980,7 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
             });
             if let Some(t) = to_remove {
                 model.selection.remove(&t);
+                model.request_direct_zip_estimate();
             }
             if overflow > 0 {
                 ui.horizontal(|ui| {
@@ -991,7 +1005,13 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
             }
 
             ui.separator();
-            let summary = if model.is_win3x_mode() {
+            let summary = if model.is_direct_zip_mode() {
+                let conf_sub = if model.is_win3x_mode() { "!win3x" } else { "!dos" };
+                let core_name = if model.is_win3x_mode() { "eXoWin3x" } else { "eXoDOS" };
+                format!(
+                    "Copies untouched {core_name} .zip archives and their {conf_sub}/<Game>/dosbox.conf configs straight to MiSTer SD layout — zero PC conversion, zero archive modification, ready for {core_name} core + MiSTer_exo."
+                )
+            } else if model.is_win3x_mode() {
                 "Boots MS-DOS 7.1 (W3XSTART) into MyMenu with unified Windows 3.1 (S3 Vision864 + SB16 + Win32s/WinG/VFW/QT) and per-game _WININI isolation. External CD & floppy images are placed in cd/ and floppy/ beside the VHD.".to_string()
             } else if selected.len() == 1
                 && model.settings.single_game_launch_mode == SingleGameLaunchMode::Direct
@@ -1010,7 +1030,18 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let cd_count = model.selected_cd_count();
-            let pills: Vec<String> = if model.is_win3x_mode() {
+            let pills: Vec<String> = if model.is_direct_zip_mode() {
+                vec![
+                    if model.is_win3x_mode() {
+                        "MiSTer eXoWin3x Direct-ZIP".to_string()
+                    } else {
+                        "MiSTer eXoDOS Direct-ZIP".to_string()
+                    },
+                    "Untouched .zip".to_string(),
+                    "No Boot.img Needed".to_string(),
+                    format!("Cache: {} GB", model.settings.direct_zip_cache_gb),
+                ]
+            } else if model.is_win3x_mode() {
                 let mut v = vec![
                     "MiSTer z486 / eXoWin3x".to_string(),
                     "Win 3.1 + S3 Accel".to_string(),
@@ -1031,7 +1062,7 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
             for p in pills {
                 ui.label(RichText::new(p).size(11.5).color(theme::TEXT_SECONDARY));
             }
-            if model.settings.generate_readme_ans {
+            if !model.is_direct_zip_mode() && model.settings.generate_readme_ans {
                 ui.label(
                     RichText::new(model.settings.readme_preview_style.short_label())
                         .size(11.5)
@@ -1052,6 +1083,105 @@ fn draw_pack_overview_card(ui: &mut Ui, model: &mut PackModel) {
                 );
             }
         });
+
+        // Live SD card archive size & free space meter in Direct-ZIP mode
+        if model.is_direct_zip_mode() && !model.selection.is_empty() {
+            ui.add_space(6.0);
+            ui.separator();
+            if model.direct_zip_estimating && model.direct_zip_estimate.is_none() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new("Calculating exact .zip archive sizes on disk…")
+                            .size(11.5)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                });
+            } else if let Some(est) = &model.direct_zip_estimate {
+                let tint = if !est.fits_copy {
+                    theme::RED
+                } else if est.fits_with_cache {
+                    theme::TEAL
+                } else {
+                    theme::ORANGE
+                };
+                let bg = Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 24);
+                Frame::NONE
+                    .fill(bg)
+                    .corner_radius(CornerRadius::same(7))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Selected archives ({} matched): {}  ·  + {} GB cache = {} recommended SD space",
+                                    est.matched_count,
+                                    format_bytes(est.total_zip_bytes),
+                                    est.cache_gb,
+                                    format_bytes(est.recommended_total_bytes),
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                if est.already_present_count > 0 {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} already on destination ({} new to copy)",
+                                            est.already_present_count,
+                                            format_bytes(est.bytes_to_copy),
+                                        ))
+                                        .size(11.0)
+                                        .color(theme::TEAL),
+                                    );
+                                }
+                                if let Some(free) = est.dest_free_bytes {
+                                    let lbl = if est.is_direct_sd_target() {
+                                        "SD card free"
+                                    } else {
+                                        "Destination free"
+                                    };
+                                    let col = if !est.fits_copy {
+                                        theme::RED
+                                    } else if est.fits_with_cache {
+                                        theme::TEXT_SECONDARY
+                                    } else {
+                                        theme::ORANGE
+                                    };
+                                    ui.label(
+                                        RichText::new(format!("{lbl}: {}", format_bytes(free)))
+                                            .size(11.0)
+                                            .color(col),
+                                    );
+                                }
+                            });
+                            if est.missing_count > 0 {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} selected {} no .zip in your collection folder (eXo Lite / not downloaded) and will be skipped.",
+                                        est.missing_count,
+                                        if est.missing_count == 1 { "game has" } else { "games have" }
+                                    ))
+                                    .size(11.0)
+                                    .color(theme::ORANGE),
+                                );
+                            }
+                            if est.oversized_fat32_count > 0 {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} archive(s) exceed 4 GB (ZIP64) — format your MiSTer SD card as exFAT.",
+                                        est.oversized_fat32_count
+                                    ))
+                                    .size(11.0)
+                                    .color(theme::TEXT_SECONDARY),
+                                );
+                            }
+                        });
+                    });
+            }
+        }
     });
 }
 
@@ -1062,30 +1192,161 @@ fn draw_pack_output_card(ui: &mut Ui, model: &mut PackModel) {
 
         let mut changed_settings = false;
         let mut refresh_env = false;
+        let mut refresh_dz_est = false;
+        let mut switch_fmt: Option<OutputFormat> = None;
+
+        let is_direct_sd_target = model
+            .direct_zip_estimate
+            .as_ref()
+            .map(|e| e.is_direct_sd_target())
+            .unwrap_or_else(|| HostTools::is_mister_sd_root(&model.settings.output));
 
         egui::Grid::new("pack_output_grid")
             .num_columns(2)
             .spacing(Vec2::new(14.0, 10.0))
             .show(ui, |ui| {
-                // Pack name
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Output format switcher
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                     ui.set_min_width(110.0);
-                    ui.label(RichText::new("Pack name").color(theme::TEXT_SECONDARY));
+                    ui.label(RichText::new("Output format").color(theme::TEXT_SECONDARY));
                 });
-                ui.horizontal(|ui| {
-                    let hint = model.effective_pack_name();
-                    ui.add(
-                        egui::TextEdit::singleline(&mut model.pack_name)
-                            .hint_text(hint)
-                            .desired_width(320.0),
-                    );
-                    if !model.pack_name.is_empty() && ui.button("x").clicked() {
-                        model.pack_name.clear();
-                    }
+                ui.vertical(|ui| {
+                    let is_dz = model.is_direct_zip_mode();
+                    ui.add_enabled_ui(!model.running, |ui| {
+                        ui.allocate_ui(Vec2::new(340.0, 26.0), |ui| {
+                            if let Some(dz_picked) =
+                                segmented_two(ui, "Bootable VHD", "MiSTer Direct-ZIP SD", is_dz)
+                            {
+                                switch_fmt = Some(if dz_picked {
+                                    OutputFormat::DirectZip
+                                } else {
+                                    OutputFormat::Vhd
+                                });
+                            }
+                        });
+                    });
+                    let note = if is_dz {
+                        "Curates untouched .zip archives + dosbox.conf + downloader.ini / MiSTer.ini onto your MiSTer SD card (no Boot.img or PC conversion)."
+                    } else {
+                        "Builds a bootable FAT32/FAT16 .vhd disk image with MyMenu & external CD/floppy folders."
+                    };
+                    ui.label(RichText::new(note).size(11.0).color(theme::TEXT_SECONDARY));
                 });
                 ui.end_row();
 
-                if model.is_win3x_mode() {
+                if !model.is_direct_zip_mode() || !is_direct_sd_target {
+                    // Pack name
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.set_min_width(110.0);
+                        ui.label(RichText::new("Pack name").color(theme::TEXT_SECONDARY));
+                    });
+                    ui.horizontal(|ui| {
+                        let hint = model.effective_pack_name();
+                        ui.add(
+                            egui::TextEdit::singleline(&mut model.pack_name)
+                                .hint_text(hint)
+                                .desired_width(320.0),
+                        );
+                        if !model.pack_name.is_empty() && ui.button("x").clicked() {
+                            model.pack_name.clear();
+                        }
+                    });
+                    ui.end_row();
+                }
+
+                if model.is_direct_zip_mode() {
+                    // Direct-ZIP Target core
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.label(RichText::new("Target core").color(theme::TEXT_SECONDARY));
+                    });
+                    ui.vertical(|ui| {
+                        let core_title = if model.is_win3x_mode() {
+                            "MiSTer FPGA — eXoWin3x Direct-ZIP Core (z486 + MiSTer_exo)"
+                        } else {
+                            "MiSTer FPGA — eXoDOS Direct-ZIP Core (z486 + MiSTer_exo)"
+                        };
+                        ui.label(RichText::new(core_title).size(12.5).strong());
+                        ui.label(
+                            RichText::new("Loads unmodified .zip archives directly from F12 -> IDE 0-0 with lazy Ctrl+F4 multi-CD swapping & persistent per-game saves.")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    ui.end_row();
+
+                    // Cache budget
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.label(RichText::new("Cache budget").color(theme::TEXT_SECONDARY));
+                    });
+                    ui.vertical(|ui| {
+                        let mut cur_cache =
+                            DirectZipCachePreset::from_gb(model.settings.direct_zip_cache_gb);
+                        ui.add_enabled_ui(!model.running, |ui| {
+                            egui::ComboBox::from_id_salt("dz_cache_combo")
+                                .selected_text(cur_cache.title())
+                                .width(260.0)
+                                .show_ui(ui, |ui| {
+                                    for p in DirectZipCachePreset::ALL {
+                                        if ui.selectable_value(&mut cur_cache, p, p.title()).changed() {
+                                            model.settings.direct_zip_cache_gb = p.gb();
+                                            changed_settings = true;
+                                            refresh_dz_est = true;
+                                        }
+                                    }
+                                });
+                        });
+                        ui.label(
+                            RichText::new("LRU budget written to MiSTer.ini for /media/fat/cache/ extracted games & CDs.")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    ui.end_row();
+
+                    // SD options
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.label(RichText::new("SD options").color(theme::TEXT_SECONDARY));
+                    });
+                    ui.vertical(|ui| {
+                        if ui
+                            .add_enabled(
+                                !model.running,
+                                egui::Checkbox::new(
+                                    &mut model.settings.direct_zip_configure_ini,
+                                    "Auto-configure downloader.ini & MiSTer.ini (backs up .bak first; writes snippets when staging)",
+                                ),
+                            )
+                            .changed()
+                        {
+                            changed_settings = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !model.running,
+                                egui::Checkbox::new(
+                                    &mut model.settings.direct_zip_skip_existing,
+                                    "Skip already-copied .zip files with matching size (fast incremental update)",
+                                ),
+                            )
+                            .changed()
+                        {
+                            changed_settings = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !model.running,
+                                egui::Checkbox::new(
+                                    &mut model.settings.direct_zip_prune,
+                                    "Remove unselected .zip files in destination folder (mirror selection; preserves base ZIPs)",
+                                ),
+                            )
+                            .changed()
+                        {
+                            changed_settings = true;
+                        }
+                    });
+                    ui.end_row();
+                } else if model.is_win3x_mode() {
                     // Target core (fixed for eXoWin3x)
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                         ui.label(RichText::new("Target core").color(theme::TEXT_SECONDARY));
@@ -1188,7 +1449,7 @@ fn draw_pack_output_card(ui: &mut Ui, model: &mut PackModel) {
                     ui.end_row();
                 }
 
-                if model.settings.generate_readme_ans {
+                if !model.is_direct_zip_mode() && model.settings.generate_readme_ans {
                     // Default preview
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                         ui.label(RichText::new("Default preview").color(theme::TEXT_SECONDARY));
@@ -1284,29 +1545,48 @@ fn draw_pack_output_card(ui: &mut Ui, model: &mut PackModel) {
                     ui.end_row();
                 }
 
-                // Save packs to
+                // Save packs to / Export to
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                    ui.label(RichText::new("Save packs to").color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        RichText::new(if model.is_direct_zip_mode() {
+                            "Export to"
+                        } else {
+                            "Save packs to"
+                        })
+                        .color(theme::TEXT_SECONDARY),
+                    );
                 });
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
+                        let hint = if model.is_direct_zip_mode() {
+                            "Choose MiSTer SD card or staging folder…"
+                        } else {
+                            "Choose output folder…"
+                        };
                         if ui
                             .add(
                                 egui::TextEdit::singleline(&mut model.settings.output)
-                                    .hint_text("Choose output folder…")
+                                    .hint_text(hint)
                                     .desired_width(360.0),
                             )
                             .changed()
                         {
                             changed_settings = true;
+                            refresh_dz_est = true;
                         }
                         if ui.button("Choose…").clicked() {
+                            let dlg_title = if model.is_direct_zip_mode() {
+                                "Select MiSTer SD card root or Direct-ZIP staging folder"
+                            } else {
+                                "Select where finished DOS packs will be saved"
+                            };
                             if let Some(folder) = rfd::FileDialog::new()
-                                .set_title("Select where finished DOS packs will be saved")
+                                .set_title(dlg_title)
                                 .pick_folder()
                             {
                                 model.settings.output = folder.to_string_lossy().to_string();
                                 changed_settings = true;
+                                refresh_dz_est = true;
                             }
                         }
                         if ui
@@ -1316,8 +1596,42 @@ fn draw_pack_output_card(ui: &mut Ui, model: &mut PackModel) {
                             HostTools::reveal_in_file_manager(&model.settings.output);
                         }
                     });
+                    if model.is_direct_zip_mode() && !model.detected_mister_sd_roots.is_empty() {
+                        let sd_roots = model.detected_mister_sd_roots.clone();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Mounted MiSTer SD:")
+                                    .size(11.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            for sd in sd_roots {
+                                if ui
+                                    .add_enabled(
+                                        !model.running,
+                                        egui::Button::new(
+                                            RichText::new(HostTools::display_path(&sd)).size(11.0),
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    model.settings.output = sd;
+                                    changed_settings = true;
+                                    refresh_dz_est = true;
+                                }
+                            }
+                        });
+                    }
+                    let preview_lbl = if model.is_direct_zip_mode() {
+                        if is_direct_sd_target {
+                            format!("Direct to MiSTer SD -> {}", model.expected_pack_preview_path())
+                        } else {
+                            format!("Staging SD overlay -> {}", model.expected_pack_preview_path())
+                        }
+                    } else {
+                        format!("Creates {} (plus cd/ if needed)", model.expected_pack_preview_path())
+                    };
                     ui.label(
-                        RichText::new(format!("Creates {} (plus cd/ if needed)", model.expected_pack_preview_path()))
+                        RichText::new(preview_lbl)
                             .size(11.0)
                             .color(theme::TEXT_SECONDARY),
                     );
@@ -1325,11 +1639,16 @@ fn draw_pack_output_card(ui: &mut Ui, model: &mut PackModel) {
                 ui.end_row();
             });
 
+        if let Some(fmt) = switch_fmt {
+            model.switch_output_format(fmt);
+        }
         if changed_settings {
             model.save_settings();
         }
         if refresh_env {
             model.refresh_environment();
+        } else if refresh_dz_est {
+            model.request_direct_zip_estimate();
         }
     });
 }
@@ -1581,7 +1900,11 @@ fn draw_readiness_card(ui: &mut Ui, model: &mut PackModel) {
             ui.vertical(|ui| {
                 ui.label(
                     RichText::new(if all_ok {
-                        "Ready to build"
+                        if model.is_direct_zip_mode() {
+                            "Ready to export Direct-ZIP SD"
+                        } else {
+                            "Ready to build"
+                        }
                     } else {
                         "One-time setup needed"
                     })
@@ -1589,7 +1912,12 @@ fn draw_readiness_card(ui: &mut Ui, model: &mut PackModel) {
                     .strong(),
                 );
                 let sub = if all_ok {
-                    if model.is_win3x_mode() {
+                    if model.is_direct_zip_mode() {
+                        format!(
+                            "{} folder and exporter are ready (no Boot.img or disk tools required).",
+                            if model.is_win3x_mode() { "eXoWin3x" } else { "eXoDOS" }
+                        )
+                    } else if model.is_win3x_mode() {
                         "eXoWin3x folder, MS-DOS 7.1 W3XSTART base, and disk tools are ready.".to_string()
                     } else {
                         format!(
@@ -1597,6 +1925,8 @@ fn draw_readiness_card(ui: &mut Ui, model: &mut PackModel) {
                             model.settings.dos_base.short_label()
                         )
                     }
+                } else if model.is_direct_zip_mode() {
+                    "Finish the highlighted items below before exporting.".to_string()
                 } else {
                     "Finish the highlighted items below before building your pack.".to_string()
                 };
@@ -1778,11 +2108,25 @@ pub fn pick_dos_boot_media(model: &mut PackModel) {
 fn draw_build_action_section(ui: &mut Ui, model: &mut PackModel) {
     ui.horizontal(|ui| {
         let title = if model.running {
-            "Building Pack…".to_string()
+            if model.is_direct_zip_mode() {
+                "Exporting Direct-ZIP SD…".to_string()
+            } else {
+                "Building Pack…".to_string()
+            }
         } else if model.selection.is_empty() {
-            "Build Pack".to_string()
+            if model.is_direct_zip_mode() {
+                "Export Direct-ZIP SD".to_string()
+            } else {
+                "Build Pack".to_string()
+            }
         } else if model.selection.len() == 1 {
-            "Build Pack (1 Game)".to_string()
+            if model.is_direct_zip_mode() {
+                "Export Direct-ZIP SD (1 Game)".to_string()
+            } else {
+                "Build Pack (1 Game)".to_string()
+            }
+        } else if model.is_direct_zip_mode() {
+            format!("Export Direct-ZIP SD ({} Games)", model.selection.len())
         } else {
             format!("Build Pack ({} Games)", model.selection.len())
         };
@@ -1833,12 +2177,33 @@ fn draw_build_result_banner(ui: &mut Ui, model: &mut PackModel) {
         BuildOutcome::Idle | BuildOutcome::Running(_) => {}
         BuildOutcome::Succeeded { pack_dir, vhd_path } => {
             let reveal_target = vhd_path.unwrap_or_else(|| pack_dir.clone());
-            let title = if model.is_win3x_mode() {
+            let is_dz = model.is_direct_zip_mode();
+            let is_direct_sd = is_dz && HostTools::is_mister_sd_root(&pack_dir);
+            let title = if is_dz {
+                if is_direct_sd {
+                    "MiSTer Direct-ZIP SD card ready!".to_string()
+                } else {
+                    "MiSTer Direct-ZIP SD overlay ready!".to_string()
+                }
+            } else if model.is_win3x_mode() {
                 "Pack ready for MiSTer eXoWin3x / z486!".to_string()
             } else {
                 format!("Pack ready for {}!", model.settings.target_core.short_label())
             };
-            let msg = if model.is_win3x_mode() {
+            let msg = if is_dz {
+                let core = if model.is_win3x_mode() { "eXoWin3x" } else { "eXoDOS" };
+                if is_direct_sd {
+                    format!(
+                        "Eject SD, run Scripts -> downloader once on MiSTer to install cores & MiSTer_exo, then launch {core} -> F12 -> IDE 0-0 and pick any .zip! ({})",
+                        HostTools::display_path(&pack_dir)
+                    )
+                } else {
+                    format!(
+                        "Copy the exported games/ folder onto your MiSTer SD root (or click Copy to SD), apply the included downloader.ini & MiSTer.ini snippets, then run Scripts -> downloader once on MiSTer. ({})",
+                        HostTools::display_path(&pack_dir)
+                    )
+                }
+            } else if model.is_win3x_mode() {
                 format!(
                     "Copy the .vhd file and any cd/ or floppy/ folder to /media/fat/games/Z486/ on your MiSTer SD card. ({})",
                     HostTools::display_path(&pack_dir)
@@ -1860,13 +2225,15 @@ fn draw_build_result_banner(ui: &mut Ui, model: &mut PackModel) {
                 if prominent_button(ui, reveal_lbl, true).clicked() {
                     HostTools::reveal_in_file_manager(&reveal_target);
                 }
-                let copy_lbl = if model.is_copying {
-                    "Copying…"
-                } else {
-                    "Copy to SD / Device…"
-                };
-                if ui.add_enabled(!model.is_copying, egui::Button::new(copy_lbl)).clicked() {
-                    pick_copy = true;
+                if !is_direct_sd {
+                    let copy_lbl = if model.is_copying {
+                        "Copying…"
+                    } else {
+                        "Copy to SD / Device…"
+                    };
+                    if ui.add_enabled(!model.is_copying, egui::Button::new(copy_lbl)).clicked() {
+                        pick_copy = true;
+                    }
                 }
             });
             if pick_copy {
@@ -1877,15 +2244,19 @@ fn draw_build_result_banner(ui: &mut Ui, model: &mut PackModel) {
                     model.copy_pack_to_destination(pack_dir.clone(), dest.to_string_lossy().to_string());
                 }
             }
-            if !model.detected_destinations.is_empty() {
-                let dests = model.detected_destinations.clone();
+            let quick_dests = if is_dz {
+                model.detected_mister_sd_roots.clone()
+            } else {
+                model.detected_destinations.clone()
+            };
+            if !is_direct_sd && !quick_dests.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new("Detected target SD / share:")
                             .size(11.5)
                             .color(theme::TEXT_SECONDARY),
                     );
-                    for d in dests {
+                    for d in quick_dests {
                         if ui
                             .add_enabled(
                                 !model.is_copying,

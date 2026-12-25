@@ -25,6 +25,7 @@ pub const ACCENT_BORDER: Color32 = Color32::from_rgba_premultiplied(10, 132, 255
 
 pub const INDIGO: Color32 = Color32::from_rgb(0x5E, 0x5C, 0xE6);
 pub const PURPLE: Color32 = Color32::from_rgb(0xBF, 0x5A, 0xF2);
+pub const TEAL: Color32 = Color32::from_rgb(0x40, 0xC8, 0xE0);
 pub const GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
 pub const ORANGE: Color32 = Color32::from_rgb(0xFF, 0x9F, 0x0A);
 pub const RED: Color32 = Color32::from_rgb(0xFF, 0x45, 0x3A);

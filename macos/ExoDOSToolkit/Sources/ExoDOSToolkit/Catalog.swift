@@ -232,6 +232,85 @@ enum CollectionMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum OutputFormat: String, CaseIterable, Identifiable {
+    case vhd = "vhd"
+    case directZip = "direct_zip"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .vhd: return "Bootable VHD"
+        case .directZip: return "MiSTer Direct-ZIP SD"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .vhd: return "Bootable VHD"
+        case .directZip: return "Direct-ZIP SD"
+        }
+    }
+}
+
+enum DirectZipCachePreset: Int, CaseIterable, Identifiable {
+    case gb16 = 16
+    case gb32 = 32
+    case gb64 = 64
+    case gb128 = 128
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .gb16: return "16 GB (Small SD Card)"
+        case .gb32: return "32 GB (Recommended)"
+        case .gb64: return "64 GB (Large SD Card)"
+        case .gb128: return "128 GB (Multi-CD Heavy)"
+        }
+    }
+}
+
+struct DetectedMisterSdRoot: Identifiable, Hashable {
+    var id: String { path }
+    let path: String
+    let freeBytes: Int64?
+
+    var displayLabel: String {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        if let free = freeBytes {
+            return "\(name) (\(HostTools.formatBytes(free)) free)"
+        }
+        return name
+    }
+}
+
+struct DirectZipEstimate: Equatable {
+    let requestedCount: Int
+    let matchedCount: Int
+    let missingCount: Int
+    let missingTitles: [String]
+    let confFoundCount: Int
+    let oversizedFat32Count: Int
+    let totalZipBytes: Int64
+    let alreadyPresentCount: Int
+    let bytesToCopy: Int64
+    let cacheGb: Int
+    let cacheBytes: Int64
+    let recommendedTotalBytes: Int64
+    let destMode: String
+    let destExportRoot: String
+    let destGamesDir: String
+    let destSdRoot: String
+    let destFreeBytes: Int64?
+    let fitsCopy: Bool
+    let fitsWithCache: Bool
+
+    var isDirectSdTarget: Bool {
+        destMode != "staging_folder"
+    }
+}
+
 enum TargetCore: String, CaseIterable, Identifiable {
     case misterAO486 = "ao486"
     case misterPCXT = "pcxt"
@@ -781,6 +860,70 @@ enum HostTools {
             return "~" + trimmed.dropFirst(home.count)
         }
         return trimmed
+    }
+
+    static func formatBytes(_ bytes: Int64) -> String {
+        let b = max(Int64(0), bytes)
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
+        formatter.countStyle = .binary
+        formatter.includesUnit = true
+        return formatter.string(fromByteCount: b)
+    }
+
+    static func freeSpaceBytes(at path: String) -> Int64? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var url = URL(fileURLWithPath: trimmed)
+        let fm = FileManager.default
+        for _ in 0..<12 {
+            if fm.fileExists(atPath: url.path) {
+                if let vals = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) {
+                    if let important = vals.volumeAvailableCapacityForImportantUsage, important > 0 {
+                        return important
+                    }
+                    if let avail = vals.volumeAvailableCapacity {
+                        return Int64(avail)
+                    }
+                }
+                return nil
+            }
+            let parent = url.deletingLastPathComponent()
+            if parent.path == url.path { break }
+            url = parent
+        }
+        return nil
+    }
+
+    static func isMisterSdRoot(_ path: String) -> Bool {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(atPath: path) else { return false }
+        let lower = Set(items.map { $0.lowercased() })
+        if lower.contains("mister.ini") || lower.contains("downloader.ini")
+            || lower.contains("mister") || lower.contains("mister_exo")
+            || lower.contains("_computer") || lower.contains("_console") {
+            return true
+        }
+        if lower.contains("games") {
+            let gPath = "\(path)/games"
+            for sub in ["Z486", "AO486", "eXoDOS", "eXoWin3x"] {
+                if fm.fileExists(atPath: "\(gPath)/\(sub)") { return true }
+            }
+        }
+        return false
+    }
+
+    static func detectMisterSdRoots() -> [DetectedMisterSdRoot] {
+        let fm = FileManager.default
+        guard let vols = try? fm.contentsOfDirectory(atPath: "/Volumes") else { return [] }
+        var found: [DetectedMisterSdRoot] = []
+        for vol in vols.sorted() where !vol.hasPrefix(".") {
+            let base = "/Volumes/\(vol)"
+            if isMisterSdRoot(base) {
+                found.append(DetectedMisterSdRoot(path: base, freeBytes: freeSpaceBytes(at: base)))
+            }
+        }
+        return found
     }
 
     @MainActor

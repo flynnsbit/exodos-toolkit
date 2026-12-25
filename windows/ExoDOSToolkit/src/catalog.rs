@@ -256,6 +256,101 @@ impl CollectionMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OutputFormat {
+    #[default]
+    #[serde(rename = "vhd")]
+    Vhd,
+    #[serde(rename = "direct_zip")]
+    DirectZip,
+}
+
+impl OutputFormat {
+    pub fn raw(self) -> &'static str {
+        match self {
+            Self::Vhd => "vhd",
+            Self::DirectZip => "direct_zip",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectZipCachePreset {
+    Gb16,
+    Gb32,
+    Gb64,
+    Gb128,
+}
+
+impl DirectZipCachePreset {
+    pub const ALL: [DirectZipCachePreset; 4] = [Self::Gb16, Self::Gb32, Self::Gb64, Self::Gb128];
+
+    pub fn gb(self) -> u32 {
+        match self {
+            Self::Gb16 => 16,
+            Self::Gb32 => 32,
+            Self::Gb64 => 64,
+            Self::Gb128 => 128,
+        }
+    }
+
+    pub fn from_gb(gb: u32) -> Self {
+        match gb {
+            16 => Self::Gb16,
+            64 => Self::Gb64,
+            128 => Self::Gb128,
+            _ => Self::Gb32,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Gb16 => "16 GB (Small SD Card)",
+            Self::Gb32 => "32 GB (Recommended)",
+            Self::Gb64 => "64 GB (Large SD Card)",
+            Self::Gb128 => "128 GB (Multi-CD Heavy)",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DirectZipEstimate {
+    pub matched_count: usize,
+    pub missing_count: usize,
+    pub oversized_fat32_count: usize,
+    pub total_zip_bytes: u64,
+    pub already_present_count: usize,
+    pub bytes_to_copy: u64,
+    pub cache_gb: u32,
+    pub recommended_total_bytes: u64,
+    pub dest_mode: String,
+    pub dest_games_dir: String,
+    pub dest_free_bytes: Option<u64>,
+    pub fits_copy: bool,
+    pub fits_with_cache: bool,
+}
+
+impl DirectZipEstimate {
+    pub fn is_direct_sd_target(&self) -> bool {
+        self.dest_mode != "staging_folder"
+    }
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    let mut n = bytes as f64;
+    for unit in ["B", "KB", "MB", "GB", "TB"] {
+        if n < 1024.0 || unit == "TB" {
+            return if unit == "B" || unit == "KB" {
+                format!("{} {unit}", n.round() as u64)
+            } else {
+                format!("{n:.2} {unit}")
+            };
+        }
+        n /= 1024.0;
+    }
+    format!("{n:.2} TB")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Win3xStarterPackPreset {
     Win31Classics10,
@@ -1359,6 +1454,66 @@ impl HostTools {
                         if cand.is_dir() {
                             found.push(cand.to_string_lossy().to_string());
                         }
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    pub fn is_mister_sd_root(path: &str) -> bool {
+        let p = Path::new(path.trim());
+        if !p.is_dir() {
+            return false;
+        }
+        let Ok(entries) = fs::read_dir(p) else {
+            return false;
+        };
+        let mut has_games = false;
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                let low = name.to_lowercase();
+                if matches!(
+                    low.as_str(),
+                    "mister.ini" | "downloader.ini" | "mister" | "mister_exo" | "_computer" | "_console"
+                ) {
+                    return true;
+                }
+                if low == "games" && entry.path().is_dir() {
+                    has_games = true;
+                }
+            }
+        }
+        if has_games {
+            let g = p.join("games");
+            for sub in ["Z486", "z486", "AO486", "ao486", "eXoDOS", "eXoWin3x"] {
+                if g.join(sub).is_dir() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[allow(unused_mut)]
+    pub fn detect_mister_sd_roots() -> Vec<String> {
+        let mut found = Vec::new();
+        #[cfg(target_os = "windows")]
+        {
+            for letter in b'D'..=b'Z' {
+                let drive = format!("{}:\\", letter as char);
+                if Self::is_mister_sd_root(&drive) {
+                    found.push(drive);
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(entries) = fs::read_dir("/Volumes") {
+                for entry in entries.flatten() {
+                    let s = entry.path().to_string_lossy().to_string();
+                    if Self::is_mister_sd_root(&s) {
+                        found.push(s);
                     }
                 }
             }

@@ -4,15 +4,16 @@
 use crate::ansi_renderer::render_ansi;
 use crate::catalog::{
     load_catalog_with_meta, split_title_and_year, AiAnsiLayout, AiAnsiProvider, AiAnsiTitleStyle,
-    AudioMode, CdFilterMode, CollectionMode, CuratedListFilter, DosBase, Game, HostTools,
-    ReadmePreviewStyle, SingleGameLaunchMode, StarterPackPreset, TargetCore, Win3xStarterPackPreset,
+    AudioMode, CdFilterMode, CollectionMode, CuratedListFilter, DirectZipEstimate, DosBase, Game,
+    HostTools, OutputFormat, ReadmePreviewStyle, SingleGameLaunchMode, StarterPackPreset,
+    TargetCore, Win3xStarterPackPreset,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
@@ -71,6 +72,11 @@ pub enum PreviewTab {
 #[serde(default)]
 pub struct SavedSettings {
     pub collection_mode: CollectionMode,
+    pub output_format: OutputFormat,
+    pub direct_zip_cache_gb: u32,
+    pub direct_zip_configure_ini: bool,
+    pub direct_zip_skip_existing: bool,
+    pub direct_zip_prune: bool,
     pub converter: String,
     pub collection: String,
     pub win3x_collection: String,
@@ -122,6 +128,11 @@ impl Default for SavedSettings {
         };
         Self {
             collection_mode: CollectionMode::ExoDos,
+            output_format: OutputFormat::Vhd,
+            direct_zip_cache_gb: 32,
+            direct_zip_configure_ini: true,
+            direct_zip_skip_existing: true,
+            direct_zip_prune: false,
             converter,
             collection,
             win3x_collection,
@@ -200,6 +211,10 @@ pub enum BgEvent {
         done: bool,
         message: String,
     },
+    DirectZipEstimateReady {
+        req_id: u64,
+        estimate: Option<DirectZipEstimate>,
+    },
 }
 
 pub struct PackModel {
@@ -256,6 +271,10 @@ pub struct PackModel {
     // Environment & build state
     pub preflight: Vec<PreflightItem>,
     pub detected_destinations: Vec<String>,
+    pub detected_mister_sd_roots: Vec<String>,
+    pub direct_zip_estimate: Option<DirectZipEstimate>,
+    pub direct_zip_estimating: bool,
+    direct_zip_est_req_id: u64,
     pub running: bool,
     pub build_outcome: BuildOutcome,
     pub log: String,
@@ -340,6 +359,10 @@ impl PackModel {
             preview_req_id: 0,
             preflight: Vec::new(),
             detected_destinations: Vec::new(),
+            detected_mister_sd_roots: Vec::new(),
+            direct_zip_estimate: None,
+            direct_zip_estimating: false,
+            direct_zip_est_req_id: 0,
             running: false,
             build_outcome: BuildOutcome::Idle,
             log: String::new(),
@@ -404,6 +427,139 @@ impl PackModel {
         self.settings.collection_mode == CollectionMode::ExoWin3x
     }
 
+    pub fn is_direct_zip_mode(&self) -> bool {
+        self.settings.output_format == OutputFormat::DirectZip
+    }
+
+    pub fn switch_output_format(&mut self, fmt: OutputFormat) {
+        if self.settings.output_format == fmt || self.running {
+            return;
+        }
+        self.settings.output_format = fmt;
+        self.build_outcome = BuildOutcome::Idle;
+        self.copy_status = None;
+        self.save_settings();
+        self.refresh_environment();
+        self.request_direct_zip_estimate();
+    }
+
+    pub fn request_direct_zip_estimate(&mut self) {
+        if !self.is_direct_zip_mode() || self.selection.is_empty() {
+            self.direct_zip_estimate = None;
+            self.direct_zip_estimating = false;
+            return;
+        }
+        let col_root = self.active_collection_path();
+        if col_root.is_empty() {
+            self.direct_zip_estimate = None;
+            self.direct_zip_estimating = false;
+            return;
+        }
+        let Some(python) = HostTools::find_python() else {
+            self.direct_zip_estimate = None;
+            self.direct_zip_estimating = false;
+            return;
+        };
+        if !Path::new(&self.settings.converter)
+            .join("packcli/direct_zip.py")
+            .is_file()
+        {
+            self.direct_zip_estimate = None;
+            self.direct_zip_estimating = false;
+            return;
+        }
+
+        self.direct_zip_est_req_id += 1;
+        let req_id = self.direct_zip_est_req_id;
+        self.direct_zip_estimating = true;
+
+        let conv_dir = self.settings.converter.clone();
+        let col_type = self.settings.collection_mode.raw().to_string();
+        let out_dir = self.settings.output.clone();
+        let pack_name = self.effective_pack_name();
+        let cache_gb = self.settings.direct_zip_cache_gb.max(4);
+        let titles_text: String = self
+            .selected_games()
+            .into_iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let tx = self.tx.clone();
+
+        thread::spawn(move || {
+            let mut cmd = Command::new(&python);
+            configure_no_window(&mut cmd);
+            cmd.args([
+                "-m",
+                "packcli",
+                "direct-zip-estimate",
+                "--collection",
+                &col_root,
+                "--collection-type",
+                &col_type,
+                "--output",
+                &out_dir,
+                "--pack-name",
+                &pack_name,
+                "--cache-gb",
+                &cache_gb.to_string(),
+            ])
+            .current_dir(&conv_dir)
+            .env("PATH", HostTools::path_environment())
+            .env("PYTHONPATH", &conv_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+            let parsed = if let Ok(mut child) = cmd.spawn() {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(titles_text.as_bytes());
+                }
+                if let Ok(out) = child.wait_with_output() {
+                    if out.status.success() {
+                        serde_json::from_slice::<serde_json::Value>(&out.stdout).ok().map(|v| {
+                            DirectZipEstimate {
+                                matched_count: v.get("matched_count").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                                missing_count: v.get("missing_count").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                                oversized_fat32_count: v.get("oversized_fat32_count").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                                total_zip_bytes: v.get("total_zip_bytes").and_then(|x| x.as_u64()).unwrap_or(0),
+                                already_present_count: v.get("already_present_count").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                                bytes_to_copy: v.get("bytes_to_copy").and_then(|x| x.as_u64()).unwrap_or(0),
+                                cache_gb: v.get("cache_gb").and_then(|x| x.as_u64()).unwrap_or(cache_gb as u64) as u32,
+                                recommended_total_bytes: v.get("recommended_total_bytes").and_then(|x| x.as_u64()).unwrap_or(0),
+                                dest_mode: v
+                                    .get("dest_mode")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("staging_folder")
+                                    .to_string(),
+                                dest_games_dir: v
+                                    .get("dest_games_dir")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
+                                dest_free_bytes: v.get("dest_free_bytes").and_then(|x| x.as_u64()),
+                                fits_copy: v.get("fits_copy").and_then(|x| x.as_bool()).unwrap_or(true),
+                                fits_with_cache: v.get("fits_with_cache").and_then(|x| x.as_bool()).unwrap_or(true),
+                            }
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let _ = tx.send(BgEvent::DirectZipEstimateReady {
+                req_id,
+                estimate: parsed,
+            });
+        });
+    }
+
     pub fn active_collection_path(&self) -> String {
         if self.is_win3x_mode() {
             HostTools::normalize_win3x_collection_root(&self.settings.win3x_collection)
@@ -444,6 +600,7 @@ impl PackModel {
         self.save_settings();
         self.reload_catalog();
         self.refresh_environment();
+        self.request_direct_zip_estimate();
     }
 
     pub fn reload_catalog(&mut self) {
@@ -626,6 +783,7 @@ impl PackModel {
         if self.show_selected_only {
             self.filter_dirty = true;
         }
+        self.request_direct_zip_estimate();
     }
 
     pub fn apply_starter_pack(&mut self, preset: StarterPackPreset) {
@@ -689,11 +847,12 @@ impl PackModel {
             }
         }
         self.pack_name = preset.pack_name().to_string();
-        if self.settings.generate_readme_ans {
+        if self.settings.generate_readme_ans && !self.is_direct_zip_mode() {
             if let Some(first) = self.selected_games().first().cloned().cloned() {
                 self.load_ansi_preview(&first, false, false, false);
             }
         }
+        self.request_direct_zip_estimate();
     }
 
     pub fn apply_win3x_starter_pack(&mut self, preset: Win3xStarterPackPreset) {
@@ -744,11 +903,12 @@ impl PackModel {
             self.selection.insert(t);
         }
         self.pack_name = preset.pack_name().to_string();
-        if self.settings.generate_readme_ans {
+        if self.settings.generate_readme_ans && !self.is_direct_zip_mode() {
             if let Some(first) = self.selected_games().first().cloned().cloned() {
                 self.load_ansi_preview(&first, false, false, false);
             }
         }
+        self.request_direct_zip_estimate();
     }
 
     pub fn effective_pack_name(&self) -> String {
@@ -793,6 +953,18 @@ impl PackModel {
         let out_disp = HostTools::display_path(&self.settings.output);
         let folder = self.sanitized_output_name();
         let sep = if cfg!(target_os = "windows") { "\\" } else { "/" };
+        if self.is_direct_zip_mode() {
+            if let Some(est) = &self.direct_zip_estimate {
+                if !est.dest_games_dir.is_empty() {
+                    return HostTools::display_path(&est.dest_games_dir);
+                }
+            }
+            let sub = if self.is_win3x_mode() { "eXoWin3x" } else { "eXoDOS" };
+            if HostTools::is_mister_sd_root(&self.settings.output) {
+                return format!("{out_disp}{sep}games{sep}Z486{sep}{sub}{sep}");
+            }
+            return format!("{out_disp}{sep}direct_zip{sep}{folder}{sep}games{sep}Z486{sep}{sub}{sep}");
+        }
         let sub = if self.is_win3x_mode() { "exowin3x" } else { "ao486" };
         format!("{out_disp}{sep}{sub}{sep}{folder}{sep}{folder}.vhd")
     }
@@ -820,6 +992,7 @@ impl PackModel {
     pub fn refresh_environment(&mut self) {
         let mut items = Vec::new();
         let is_w3x = self.is_win3x_mode();
+        let is_dz = self.is_direct_zip_mode();
         let mut w3x_needs_qemu = false;
 
         if is_w3x {
@@ -839,17 +1012,19 @@ impl PackModel {
                 technical_detail: zips_opt,
             });
 
-            // 2. MS-DOS 7.1 W3XSTART base
-            let (boot_ok, boot_detail, boot_tech) =
-                HostTools::win3x_boot_base_status(&self.settings.dosassets, &self.settings.converter);
-            w3x_needs_qemu = boot_detail.contains("Boot.img");
-            items.push(PreflightItem {
-                id: "dos",
-                title: "MS-DOS 7.1 W3XSTART base",
-                ok: boot_ok,
-                detail: boot_detail,
-                technical_detail: boot_tech,
-            });
+            if !is_dz {
+                // 2. MS-DOS 7.1 W3XSTART base
+                let (boot_ok, boot_detail, boot_tech) =
+                    HostTools::win3x_boot_base_status(&self.settings.dosassets, &self.settings.converter);
+                w3x_needs_qemu = boot_detail.contains("Boot.img");
+                items.push(PreflightItem {
+                    id: "dos",
+                    title: "MS-DOS 7.1 W3XSTART base",
+                    ok: boot_ok,
+                    detail: boot_detail,
+                    technical_detail: boot_tech,
+                });
+            }
         } else {
             // 1. eXoDOS collection
             let norm_col = HostTools::normalize_collection_root(&self.settings.collection);
@@ -871,101 +1046,122 @@ impl PackModel {
                 },
             });
 
-            // 2. DOS boot media
-            match self.settings.dos_base {
-                DosBase::MsDos71 => {
-                    if let Some(img) = HostTools::msdos71_boot_image(&self.settings.dosassets) {
-                        let fname = Path::new(&img)
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("Boot.img")
-                            .to_string();
-                        items.push(PreflightItem {
-                            id: "dos",
-                            title: "DOS 7.1 boot disk",
-                            ok: true,
-                            detail: fname,
-                            technical_detail: Some(HostTools::display_path(&img)),
-                        });
-                    } else {
-                        items.push(PreflightItem {
-                            id: "dos",
-                            title: "DOS 7.1 boot disk",
-                            ok: false,
-                            detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).".to_string(),
-                            technical_detail: None,
-                        });
+            if !is_dz {
+                // 2. DOS boot media
+                match self.settings.dos_base {
+                    DosBase::MsDos71 => {
+                        if let Some(img) = HostTools::msdos71_boot_image(&self.settings.dosassets) {
+                            let fname = Path::new(&img)
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("Boot.img")
+                                .to_string();
+                            items.push(PreflightItem {
+                                id: "dos",
+                                title: "DOS 7.1 boot disk",
+                                ok: true,
+                                detail: fname,
+                                technical_detail: Some(HostTools::display_path(&img)),
+                            });
+                        } else {
+                            items.push(PreflightItem {
+                                id: "dos",
+                                title: "DOS 7.1 boot disk",
+                                ok: false,
+                                detail: "Choose your Windows 95 OSR2 Boot.img file (or switch DOS base to FreeDOS to test immediately).".to_string(),
+                                technical_detail: None,
+                            });
+                        }
                     }
-                }
-                DosBase::FreeDos => {
-                    if let Some(fd) = HostTools::freedos_assets_root(&self.settings.dosassets) {
-                        items.push(PreflightItem {
-                            id: "dos",
-                            title: "FreeDOS boot files",
-                            ok: true,
-                            detail: "Built-in FreeDOS ready (no floppy needed)".to_string(),
-                            technical_detail: Some(HostTools::display_path(&fd)),
-                        });
-                    } else {
-                        items.push(PreflightItem {
-                            id: "dos",
-                            title: "FreeDOS boot files",
-                            ok: false,
-                            detail: "Choose a folder containing freedos/KERNEL.SYS.".to_string(),
-                            technical_detail: None,
-                        });
+                    DosBase::FreeDos => {
+                        if let Some(fd) = HostTools::freedos_assets_root(&self.settings.dosassets) {
+                            items.push(PreflightItem {
+                                id: "dos",
+                                title: "FreeDOS boot files",
+                                ok: true,
+                                detail: "Built-in FreeDOS ready (no floppy needed)".to_string(),
+                                technical_detail: Some(HostTools::display_path(&fd)),
+                            });
+                        } else {
+                            items.push(PreflightItem {
+                                id: "dos",
+                                title: "FreeDOS boot files",
+                                ok: false,
+                                detail: "Choose a folder containing freedos/KERNEL.SYS.".to_string(),
+                                technical_detail: None,
+                            });
+                        }
                     }
-                }
-                DosBase::MsDos622 => {
-                    if let Some((root, cnt)) = HostTools::msdos622_boot_image(&self.settings.dosassets) {
-                        items.push(PreflightItem {
-                            id: "dos",
-                            title: "MS-DOS 6.22 install disks",
-                            ok: true,
-                            detail: format!("{cnt} disk image(s) found (FAT16 · <= 1.9 GB)"),
-                            technical_detail: Some(HostTools::display_path(&root)),
-                        });
-                    } else {
-                        items.push(PreflightItem {
-                            id: "dos",
-                            title: "MS-DOS 6.22 install disks",
-                            ok: false,
-                            detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files.".to_string(),
-                            technical_detail: None,
-                        });
+                    DosBase::MsDos622 => {
+                        if let Some((root, cnt)) = HostTools::msdos622_boot_image(&self.settings.dosassets) {
+                            items.push(PreflightItem {
+                                id: "dos",
+                                title: "MS-DOS 6.22 install disks",
+                                ok: true,
+                                detail: format!("{cnt} disk image(s) found (FAT16 · <= 1.9 GB)"),
+                                technical_detail: Some(HostTools::display_path(&root)),
+                            });
+                        } else {
+                            items.push(PreflightItem {
+                                id: "dos",
+                                title: "MS-DOS 6.22 install disks",
+                                ok: false,
+                                detail: "Choose your MS-DOS 6.22 Disk1–Disk3 .img/.ima files.".to_string(),
+                                technical_detail: None,
+                            });
+                        }
                     }
                 }
             }
         }
 
-        // 3. Python + Disk tools
+        // 3. Python + Disk tools (Direct-ZIP only needs Python!)
         let py = HostTools::find_python();
-        let req_tools: &[&str] = if is_w3x && !w3x_needs_qemu {
-            &["mformat", "mcopy", "mmd", "mattrib"]
-        } else if is_w3x {
-            HostTools::required_tools(DosBase::MsDos71)
+        let tools_ok = if is_dz {
+            py.is_some()
         } else {
-            HostTools::required_tools(self.settings.dos_base)
+            let req_tools: &[&str] = if is_w3x && !w3x_needs_qemu {
+                &["mformat", "mcopy", "mmd", "mattrib"]
+            } else if is_w3x {
+                HostTools::required_tools(DosBase::MsDos71)
+            } else {
+                HostTools::required_tools(self.settings.dos_base)
+            };
+            py.is_some() && req_tools.iter().all(|t| HostTools::locate(t).is_some())
         };
-        let missing: Vec<&str> = req_tools
-            .iter()
-            .copied()
-            .filter(|t| HostTools::locate(t).is_none())
-            .collect();
-        let tools_ok = py.is_some() && missing.is_empty();
+        let missing_desc = if is_dz {
+            "Missing: Python 3.12".to_string()
+        } else {
+            let req_tools: &[&str] = if is_w3x && !w3x_needs_qemu {
+                &["mformat", "mcopy", "mmd", "mattrib"]
+            } else if is_w3x {
+                HostTools::required_tools(DosBase::MsDos71)
+            } else {
+                HostTools::required_tools(self.settings.dos_base)
+            };
+            let mut parts = Vec::new();
+            if py.is_none() {
+                parts.push("Python 3.12");
+            }
+            for t in req_tools {
+                if HostTools::locate(t).is_none() {
+                    parts.push(t);
+                }
+            }
+            format!("Missing: {}", parts.join(", "))
+        };
         items.push(PreflightItem {
             id: "tools",
-            title: "Disk-imaging tools",
+            title: if is_dz { "Python runtime" } else { "Disk-imaging tools" },
             ok: tools_ok,
             detail: if tools_ok {
-                "Python 3.12, mtools, and QEMU are ready.".to_string()
-            } else {
-                let mut parts = Vec::new();
-                if py.is_none() {
-                    parts.push("Python 3.12");
+                if is_dz {
+                    "Ready (no Boot.img, mtools, or QEMU needed).".to_string()
+                } else {
+                    "Python 3.12, mtools, and QEMU are ready.".to_string()
                 }
-                parts.extend(missing);
-                format!("Missing: {}", parts.join(", "))
+            } else {
+                missing_desc
             },
             technical_detail: py.map(|p| HostTools::display_path(&p)),
         });
@@ -975,7 +1171,12 @@ impl PackModel {
             && Path::new(&self.settings.converter)
                 .join("packcli/__main__.py")
                 .is_file()
+            && (!is_dz
+                || Path::new(&self.settings.converter)
+                    .join("packcli/direct_zip.py")
+                    .is_file())
             && (!is_w3x
+                || is_dz
                 || Path::new(&self.settings.converter)
                     .join("scripts/win3x_pack_builder.py")
                     .is_file());
@@ -993,6 +1194,8 @@ impl PackModel {
 
         self.preflight = items;
         self.detected_destinations = HostTools::detect_device_destinations();
+        self.detected_mister_sd_roots = HostTools::detect_mister_sd_roots();
+        self.request_direct_zip_estimate();
     }
 
     pub fn all_preflight_ok(&self) -> bool {
@@ -1234,6 +1437,7 @@ impl PackModel {
         };
 
         let is_w3x = self.is_win3x_mode();
+        let is_dz = self.is_direct_zip_mode();
         let picked_games: Vec<Game> = self.selected_games().into_iter().cloned().collect();
         let pack_name = self.effective_pack_name();
         let launcher = if !is_w3x
@@ -1284,7 +1488,18 @@ impl PackModel {
         self.cancel_flag.store(false, Ordering::SeqCst);
         self.build_outcome = BuildOutcome::Running("Preparing pack build…".to_string());
 
-        let header = if is_w3x {
+        let header = if is_dz {
+            format!(
+                "Pack: {} ({} {})\nTarget: MiSTer FPGA — {} Direct-ZIP Core (z486 + MiSTer_exo)\nMode: Untouched .zip + {}/dosbox.conf (cache: {} GB)\nDestination: {}\n\n",
+                pack_name,
+                picked_games.len(),
+                if picked_games.len() == 1 { "game" } else { "games" },
+                if is_w3x { "eXoWin3x" } else { "eXoDOS" },
+                if is_w3x { "!win3x" } else { "!dos" },
+                self.settings.direct_zip_cache_gb,
+                self.expected_pack_preview_path(),
+            )
+        } else if is_w3x {
             format!(
                 "Pack: {} ({} {})\nTarget: MiSTer FPGA — eXoWin3x / z486 (S3 Vision864 + SB16)\nMode: Windows 3.1 FAT32 VHD (MS-DOS 7.1 W3XSTART + MyMenu)\n\n",
                 pack_name,
@@ -1310,7 +1525,8 @@ impl PackModel {
         };
         self.log.push_str(&header);
 
-        let do_ai_batch = self.settings.generate_readme_ans
+        let do_ai_batch = !is_dz
+            && self.settings.generate_readme_ans
             && self.settings.auto_generate_ai_ansi_on_build
             && self.can_auto_generate_ai_ansi();
         let regen_ai = self.settings.regenerate_existing_ai_ansi_on_build;
@@ -1544,7 +1760,11 @@ impl PackModel {
                                 last_err = Some(trimmed.replace("<ERROR>", "").trim().to_string());
                             }
 
-                            if line.contains("Loading metadatas") {
+                            if line.contains("] Copying ") || line.contains("] Reusing ") {
+                                let _ = tx.send(BgEvent::BuildPhase(trimmed.to_string()));
+                            } else if line.contains("Updating MiSTer downloader.ini") {
+                                let _ = tx.send(BgEvent::BuildPhase("Updating downloader.ini & MiSTer.ini…".to_string()));
+                            } else if line.contains("Loading metadatas") {
                                 let _ = tx.send(BgEvent::BuildPhase("Loading eXoDOS metadata…".to_string()));
                             } else if line.contains("Preparing MS-DOS 7.1 W3XSTART") {
                                 let _ = tx.send(BgEvent::BuildPhase("Preparing MS-DOS 7.1 W3XSTART boot base…".to_string()));
@@ -1619,9 +1839,73 @@ impl PackModel {
         self.is_copying = true;
         self.copy_status = Some(format!("Copying pack to {}…", HostTools::display_path(&dest_root)));
         let tx = self.tx.clone();
+        let conv_dir = self.settings.converter.clone();
+        let py_bin = HostTools::find_python();
+        let cache_gb = self.settings.direct_zip_cache_gb.max(4);
+        let apply_ini = self.settings.direct_zip_configure_ini;
         thread::spawn(move || {
             let src = PathBuf::from(&pack_dir);
             let dst_base = PathBuf::from(&dest_root);
+            let is_direct_zip_overlay =
+                src.join("direct_zip_manifest.json").is_file() && src.join("games").is_dir();
+
+            if is_direct_zip_overlay {
+                let src_games = src.join("games");
+                let dst_name_low = dst_base
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                let copy_res = if dst_name_low == "z486" {
+                    copy_dir_merge_skip_same_size(&src_games.join("Z486"), &dst_base)
+                } else if dst_name_low == "games" {
+                    copy_dir_merge_skip_same_size(&src_games, &dst_base)
+                } else {
+                    copy_dir_merge_skip_same_size(&src_games, &dst_base.join("games"))
+                };
+                match copy_res {
+                    Ok(count) => {
+                        let mut ini_note = "";
+                        if apply_ini && HostTools::is_mister_sd_root(&dest_root) {
+                            if let Some(py) = py_bin {
+                                let mut cmd = Command::new(&py);
+                                configure_no_window(&mut cmd);
+                                cmd.args([
+                                    "-m",
+                                    "packcli",
+                                    "direct-zip-apply-ini",
+                                    "--sd-root",
+                                    &dest_root,
+                                    "--cache-gb",
+                                    &cache_gb.to_string(),
+                                ])
+                                .current_dir(&conv_dir)
+                                .env("PYTHONPATH", &conv_dir);
+                                if let Ok(st) = cmd.status() {
+                                    if st.success() {
+                                        ini_note = " + updated downloader.ini & MiSTer.ini";
+                                    }
+                                }
+                            }
+                        }
+                        let _ = tx.send(BgEvent::CopyStatus {
+                            done: true,
+                            message: format!(
+                                "Copied {count} file(s) to {}{ini_note}",
+                                HostTools::display_path(&dest_root)
+                            ),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(BgEvent::CopyStatus {
+                            done: true,
+                            message: format!("Copy failed: {e}"),
+                        });
+                    }
+                }
+                return;
+            }
+
             let pack_folder_name = src
                 .file_name()
                 .map(|n| n.to_os_string())
@@ -1664,11 +1948,13 @@ impl PackModel {
     ) -> String {
         let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
         let is_w3x = self.is_win3x_mode();
+        let is_dz = self.is_direct_zip_mode();
         let active_col = self.active_collection_path();
         let mut lines = vec![
             "# eXoDOS Toolkit recipe.".to_string(),
             format!("name: {}", q(name)),
             format!("collection_type: {}", self.settings.collection_mode.raw()),
+            format!("output_format: {}", self.settings.output_format.raw()),
             format!("collection: {}", q(&active_col)),
             format!("output: {}", q(&self.settings.output)),
             format!("dosassets: {}", q(dosassets)),
@@ -1682,6 +1968,7 @@ impl PackModel {
             && self.settings.target_core.supports_386_memory_managers();
         lines.extend([
             "options:".to_string(),
+            format!("  output_format: {}", self.settings.output_format.raw()),
             format!("  launcher: {launcher}"),
             format!(
                 "  target: {}",
@@ -1738,6 +2025,24 @@ impl PackModel {
             ),
             format!("  save_buffer_percent: {}", self.settings.save_buffer_percent),
         ]);
+        if is_dz {
+            lines.push(format!(
+                "  direct_zip_cache_gb: {}",
+                self.settings.direct_zip_cache_gb.max(4)
+            ));
+            lines.push(format!(
+                "  direct_zip_configure_ini: {}",
+                if self.settings.direct_zip_configure_ini { "true" } else { "false" }
+            ));
+            lines.push(format!(
+                "  direct_zip_skip_existing: {}",
+                if self.settings.direct_zip_skip_existing { "true" } else { "false" }
+            ));
+            lines.push(format!(
+                "  direct_zip_prune: {}",
+                if self.settings.direct_zip_prune { "true" } else { "false" }
+            ));
+        }
         if is_w3x {
             lines.push(format!("  win3x_stream_vhd_mb: {}", self.settings.win3x_stream_vhd_mb));
             lines.push(format!(
@@ -1885,6 +2190,8 @@ impl PackModel {
                             vhd_path,
                         };
                         self.detected_destinations = HostTools::detect_device_destinations();
+                        self.detected_mister_sd_roots = HostTools::detect_mister_sd_roots();
+                        self.request_direct_zip_estimate();
                     } else {
                         self.build_outcome = BuildOutcome::Failed(
                             last_error.unwrap_or_else(|| format!("Pack build exited with code {exit_code}.")),
@@ -1896,6 +2203,12 @@ impl PackModel {
                         self.is_copying = false;
                     }
                     self.copy_status = Some(message);
+                }
+                BgEvent::DirectZipEstimateReady { req_id, estimate } => {
+                    if req_id == self.direct_zip_est_req_id {
+                        self.direct_zip_estimate = estimate;
+                        self.direct_zip_estimating = false;
+                    }
                 }
             }
         }
@@ -1924,10 +2237,38 @@ impl PackModel {
             }
         }
 
-        if any || self.running || self.preview_loading || self.preview_ai_enhancing || self.is_copying {
+        if any
+            || self.running
+            || self.preview_loading
+            || self.preview_ai_enhancing
+            || self.is_copying
+            || self.direct_zip_estimating
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
     }
+}
+
+fn copy_dir_merge_skip_same_size(src: &Path, dst: &Path) -> std::io::Result<usize> {
+    fs::create_dir_all(dst)?;
+    let mut count = 0;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dst_path = dst.join(entry.file_name());
+        if ty.is_dir() {
+            count += copy_dir_merge_skip_same_size(&entry.path(), &dst_path)?;
+        } else if ty.is_file() {
+            if let (Ok(sm), Ok(dm)) = (fs::metadata(entry.path()), fs::metadata(&dst_path)) {
+                if sm.len() > 0 && sm.len() == dm.len() {
+                    continue;
+                }
+            }
+            fs::copy(entry.path(), dst_path)?;
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {

@@ -524,7 +524,7 @@ struct ContentView: View {
 
                     packOverviewCard
                     packOutputCard
-                    if model.generateReadmeAns {
+                    if !model.isDirectZipMode && model.generateReadmeAns {
                         ansiPreviewCard
                     }
                     setupReadinessCard
@@ -613,7 +613,15 @@ struct ContentView: View {
                 }
 
                 HStack(spacing: 12) {
-                    if model.isWin3xMode {
+                    if model.isDirectZipMode {
+                        specPill(
+                            model.isWin3xMode ? "MiSTer eXoWin3x Direct-ZIP" : "MiSTer eXoDOS Direct-ZIP",
+                            icon: "sdcard.fill"
+                        )
+                        specPill("Untouched .zip", icon: "doc.zipper")
+                        specPill("No Boot.img Needed", icon: "checkmark.shield")
+                        specPill("Cache: \(model.directZipCacheGb) GB", icon: "internaldrive")
+                    } else if model.isWin3xMode {
                         specPill("MiSTer z486 / eXoWin3x", icon: "cpu.fill")
                         specPill("Win 3.1 + S3 Accel", icon: "display")
                         specPill("MS-DOS 7.1 FAT32", icon: "internaldrive")
@@ -626,7 +634,7 @@ struct ContentView: View {
                         specPill(model.audioMode.shortLabel, icon: "speaker.wave.2")
                         specPill("~\(model.saveBufferPercent)% Free Space", icon: "chart.pie")
                     }
-                    if model.generateReadmeAns {
+                    if !model.isDirectZipMode && model.generateReadmeAns {
                         specPill(model.readmePreviewStyle.shortLabel, icon: model.readmePreviewStyle == .art ? "paintbrush.pointed" : "doc.text")
                         if model.autoGenerateAiAnsiOnBuild && model.canAutoGenerateAiAnsi {
                             specPill("Auto AI Art", icon: "sparkles")
@@ -640,8 +648,70 @@ struct ContentView: View {
                     }
                 }
                 .padding(.top, 2)
+
+                if model.isDirectZipMode && !model.selectedGames.isEmpty {
+                    directZipCapacitySummary
+                }
             }
             .padding(6)
+        }
+    }
+
+    @ViewBuilder
+    private var directZipCapacitySummary: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            if model.directZipEstimating && model.directZipEstimate == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.mini)
+                    Text("Calculating exact .zip archive sizes on disk…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let est = model.directZipEstimate {
+                HStack(spacing: 10) {
+                    Image(systemName: !est.fitsCopy ? "exclamationmark.triangle.fill" : (est.fitsWithCache ? "sdcard.fill" : "exclamationmark.circle.fill"))
+                        .foregroundStyle(!est.fitsCopy ? Color.red : (est.fitsWithCache ? Color.teal : Color.orange))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Selected archives: \(HostTools.formatBytes(est.totalZipBytes))")
+                                .font(.caption.weight(.semibold))
+                            Text("· + \(est.cacheGb) GB MiSTer cache = \(HostTools.formatBytes(est.recommendedTotalBytes)) recommended SD space")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 8) {
+                            if est.alreadyPresentCount > 0 {
+                                Text("\(est.alreadyPresentCount) already on destination (\(HostTools.formatBytes(est.bytesToCopy)) new to copy)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.teal)
+                            }
+                            if let free = est.destFreeBytes {
+                                let label = est.isDirectSdTarget ? "SD card free" : "Destination free"
+                                Text("\(label): \(HostTools.formatBytes(free))")
+                                    .font(.caption2)
+                                    .foregroundStyle(!est.fitsCopy ? .red : (est.fitsWithCache ? .secondary : .orange))
+                            }
+                        }
+                        if est.missingCount > 0 {
+                            Text("\(est.missingCount) selected \(est.missingCount == 1 ? "game has" : "games have") no .zip in your collection folder (eXo Lite / not downloaded) and will be skipped.")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                        if est.oversizedFat32Count > 0 {
+                            Text("\(est.oversizedFat32Count) archive(s) exceed 4 GB (ZIP64) — format your MiSTer SD card as exFAT.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(8)
+                .background(
+                    (!est.fitsCopy ? Color.red : Color.teal).opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+            }
         }
     }
 
@@ -651,6 +721,9 @@ struct ContentView: View {
         if model.selection.isEmpty {
             label = "No games picked"
             color = .secondary
+        } else if model.isDirectZipMode {
+            label = "Direct-ZIP SD · \(model.selection.count) \(model.selection.count == 1 ? "Game" : "Games")"
+            color = .teal
         } else if model.isWin3xMode {
             label = "Win 3.1 MyMenu · \(model.selection.count) \(model.selection.count == 1 ? "Game" : "Games")"
             color = .purple
@@ -670,6 +743,11 @@ struct ContentView: View {
     }
 
     private var bootBehaviorSummary: String {
+        if model.isDirectZipMode {
+            let confSub = model.isWin3xMode ? "!win3x" : "!dos"
+            let coreName = model.isWin3xMode ? "eXoWin3x" : "eXoDOS"
+            return "Copies untouched \(coreName) .zip archives and their \(confSub)/<Game>/dosbox.conf configs straight to MiSTer SD layout — zero PC conversion, zero archive modification, ready for \(coreName) core + MiSTer_exo."
+        }
         if model.isWin3xMode {
             return "Boots MS-DOS 7.1 (W3XSTART) into MyMenu with unified Windows 3.1 (S3 Vision864 + SB16 + Win32s/WinG/VFW/QT) and per-game _WININI isolation. External CD & floppy images are placed in cd/ and floppy/ beside the VHD."
         }
@@ -745,26 +823,121 @@ struct ContentView: View {
 
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
                     GridRow {
-                        Text("Pack name")
+                        Text("Output format")
                             .foregroundStyle(.secondary)
                             .frame(width: 110, alignment: .trailing)
-                        HStack(spacing: 6) {
-                            TextField("", text: $model.packName, prompt: Text(model.effectivePackName))
-                                .textFieldStyle(.roundedBorder)
-                            if !model.packName.isEmpty {
-                                Button {
-                                    model.packName = ""
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Picker("Output format", selection: Binding(
+                                get: { model.outputFormat },
+                                set: { model.switchOutputFormat($0) }
+                            )) {
+                                ForEach(OutputFormat.allCases) { fmt in
+                                    Text(fmt.title).tag(fmt)
                                 }
-                                .buttonStyle(.plain)
-                                .help("Use automatic pack name")
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 340, alignment: .leading)
+                            .disabled(model.running)
+
+                            Text(model.isDirectZipMode
+                                 ? "Curates untouched .zip archives + dosbox.conf + downloader.ini / MiSTer.ini onto your MiSTer SD card (no Boot.img or PC conversion)."
+                                 : "Builds a bootable FAT32/FAT16 .vhd disk image with MyMenu & external CD/floppy folders.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    if !model.isDirectZipMode || !(model.directZipEstimate?.isDirectSdTarget ?? HostTools.isMisterSdRoot(model.output)) {
+                        GridRow {
+                            Text("Pack name")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            HStack(spacing: 6) {
+                                TextField("", text: $model.packName, prompt: Text(model.effectivePackName))
+                                    .textFieldStyle(.roundedBorder)
+                                if !model.packName.isEmpty {
+                                    Button {
+                                        model.packName = ""
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Use automatic pack name")
+                                }
                             }
                         }
                     }
 
-                    if model.isWin3xMode {
+                    if model.isDirectZipMode {
+                        GridRow {
+                            Text("Target core")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(model.isWin3xMode
+                                     ? "MiSTer FPGA — eXoWin3x Direct-ZIP Core (z486 + MiSTer_exo)"
+                                     : "MiSTer FPGA — eXoDOS Direct-ZIP Core (z486 + MiSTer_exo)")
+                                    .font(.callout.weight(.medium))
+                                Text("Loads unmodified .zip archives directly from F12 → IDE 0-0 with lazy Ctrl+F4 multi-CD swapping & persistent per-game saves.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
+                        GridRow {
+                            Text("Cache budget")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Picker("Cache budget", selection: Binding(
+                                    get: { DirectZipCachePreset(rawValue: model.directZipCacheGb) ?? .gb32 },
+                                    set: {
+                                        model.directZipCacheGb = $0.rawValue
+                                        model.save()
+                                        model.scheduleDirectZipEstimate()
+                                    }
+                                )) {
+                                    ForEach(DirectZipCachePreset.allCases) { preset in
+                                        Text(preset.title).tag(preset)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: 260, alignment: .leading)
+                                .disabled(model.running)
+
+                                Text("LRU budget written to MiSTer.ini for /media/fat/cache/ extracted games & CDs.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        GridRow {
+                            Text("SD options")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 110, alignment: .trailing)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Toggle("Auto-configure downloader.ini & MiSTer.ini (backs up .bak first; writes snippets when staging)", isOn: $model.directZipConfigureIni)
+                                    .toggleStyle(.checkbox)
+                                    .disabled(model.running)
+                                    .onChange(of: model.directZipConfigureIni) { _, _ in model.save() }
+
+                                Toggle("Skip already-copied .zip files with matching size (fast incremental update)", isOn: $model.directZipSkipExisting)
+                                    .toggleStyle(.checkbox)
+                                    .disabled(model.running)
+                                    .onChange(of: model.directZipSkipExisting) { _, _ in model.save() }
+
+                                Toggle("Remove unselected .zip files in destination folder (mirror selection; preserves base ZIPs)", isOn: $model.directZipPrune)
+                                    .toggleStyle(.checkbox)
+                                    .disabled(model.running)
+                                    .onChange(of: model.directZipPrune) { _, _ in model.save() }
+                            }
+                        }
+                    } else if model.isWin3xMode {
                         GridRow {
                             Text("Target core")
                                 .foregroundStyle(.secondary)
@@ -846,7 +1019,7 @@ struct ContentView: View {
                         }
                     }
 
-                    if model.generateReadmeAns {
+                    if !model.isDirectZipMode && model.generateReadmeAns {
                         GridRow {
                             Text("Default preview")
                                 .foregroundStyle(.secondary)
@@ -926,17 +1099,43 @@ struct ContentView: View {
                     }
 
                     GridRow {
-                        Text("Save packs to")
+                        Text(model.isDirectZipMode ? "Export to" : "Save packs to")
                             .foregroundStyle(.secondary)
                             .frame(width: 110, alignment: .trailing)
                         VStack(alignment: .leading, spacing: 5) {
                             pathPickerField(
                                 text: $model.output,
-                                placeholder: "Choose output folder…",
+                                placeholder: model.isDirectZipMode ? "Choose MiSTer SD card or staging folder…" : "Choose output folder…",
                                 field: .output,
                                 showReveal: true
                             )
-                            Text("Creates \(model.expectedPackPreviewPath) (plus cd/ if needed)")
+                            if model.isDirectZipMode && !model.detectedMisterSdRoots.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        Text("Mounted MiSTer SD:")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        ForEach(model.detectedMisterSdRoots) { sd in
+                                            Button {
+                                                model.output = sd.path
+                                                model.save()
+                                                model.scheduleDirectZipEstimate()
+                                            } label: {
+                                                Label(sd.displayLabel, systemImage: "sdcard.fill")
+                                                    .font(.caption2.weight(.medium))
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                            .disabled(model.running)
+                                        }
+                                    }
+                                }
+                            }
+                            Text(model.isDirectZipMode
+                                 ? ((model.directZipEstimate?.isDirectSdTarget ?? HostTools.isMisterSdRoot(model.output))
+                                    ? "Direct to MiSTer SD → \(model.expectedPackPreviewPath)"
+                                    : "Staging SD overlay → \(model.expectedPackPreviewPath)")
+                                 : "Creates \(model.expectedPackPreviewPath) (plus cd/ if needed)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -947,7 +1146,10 @@ struct ContentView: View {
             }
             .padding(6)
         }
-        .onChange(of: model.output) { _, _ in model.save() }
+        .onChange(of: model.output) { _, _ in
+            model.save()
+            model.scheduleDirectZipEstimate()
+        }
         .onChange(of: model.dosBase) { _, _ in
             model.save()
             model.refreshEnvironment()
@@ -1216,13 +1418,17 @@ struct ContentView: View {
                     Image(systemName: allOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(allOK ? Color.green : Color.orange)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(allOK ? "Ready to build" : "One-time setup needed")
+                        Text(allOK
+                             ? (model.isDirectZipMode ? "Ready to export Direct-ZIP SD" : "Ready to build")
+                             : "One-time setup needed")
                             .font(.headline)
                         Text(allOK
-                             ? (model.isWin3xMode
-                                ? "eXoWin3x folder, MS-DOS 7.1 W3XSTART base, and disk tools are ready."
-                                : "eXoDOS folder, \(model.dosBase.shortLabel), and disk tools are ready.")
-                             : "Finish the highlighted items below before building your pack.")
+                             ? (model.isDirectZipMode
+                                ? "\(model.isWin3xMode ? "eXoWin3x" : "eXoDOS") folder and exporter are ready (no Boot.img or disk tools required)."
+                                : (model.isWin3xMode
+                                   ? "eXoWin3x folder, MS-DOS 7.1 W3XSTART base, and disk tools are ready."
+                                   : "eXoDOS folder, \(model.dosBase.shortLabel), and disk tools are ready."))
+                             : "Finish the highlighted items below before \(model.isDirectZipMode ? "exporting" : "building your pack").")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1331,7 +1537,10 @@ struct ContentView: View {
             Button {
                 model.build()
             } label: {
-                Label(buildButtonTitle, systemImage: model.running ? "hourglass" : "hammer.fill")
+                Label(
+                    buildButtonTitle,
+                    systemImage: model.running ? "hourglass" : (model.isDirectZipMode ? "sdcard.fill" : "hammer.fill")
+                )
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -1374,12 +1583,16 @@ struct ContentView: View {
 
     private var buildButtonTitle: String {
         if model.running {
-            return model.isInstallingTools ? "Setting Up Tools…" : "Building Pack…"
+            if model.isInstallingTools { return "Setting Up Tools…" }
+            return model.isDirectZipMode ? "Exporting Direct-ZIP SD…" : "Building Pack…"
         }
         if model.selection.isEmpty {
-            return "Build Pack"
+            return model.isDirectZipMode ? "Export Direct-ZIP SD" : "Build Pack"
         }
         let n = model.selection.count
+        if model.isDirectZipMode {
+            return n == 1 ? "Export Direct-ZIP SD (1 Game)" : "Export Direct-ZIP SD (\(n) Games)"
+        }
         return n == 1 ? "Build Pack (1 Game)" : "Build Pack (\(n) Games)"
     }
 
@@ -1390,24 +1603,47 @@ struct ContentView: View {
             EmptyView()
         case .succeeded(let packDir, let vhdPath):
             let revealTarget = vhdPath ?? packDir
+            let isDirectSd = model.isDirectZipMode && HostTools.isMisterSdRoot(packDir)
+            let bannerTitle: String = {
+                if model.isDirectZipMode {
+                    return isDirectSd
+                        ? "MiSTer Direct-ZIP SD card ready!"
+                        : "MiSTer Direct-ZIP SD overlay ready!"
+                }
+                return model.isWin3xMode
+                    ? "Pack ready for MiSTer eXoWin3x / z486!"
+                    : "Pack ready for \(model.targetCore.shortLabel)!"
+            }()
+            let bannerMsg: String = {
+                if model.isDirectZipMode {
+                    let core = model.isWin3xMode ? "eXoWin3x" : "eXoDOS"
+                    if isDirectSd {
+                        return "Eject SD, run Scripts → downloader once on MiSTer to install cores & MiSTer_exo, then launch \(core) → F12 → IDE 0-0 and pick any .zip! (\(HostTools.displayPath(packDir)))"
+                    }
+                    return "Copy the exported games/ folder onto your MiSTer SD root (or click Copy to SD), apply the included downloader.ini & MiSTer.ini snippets, then run Scripts → downloader once on MiSTer. (\(HostTools.displayPath(packDir)))"
+                }
+                return model.isWin3xMode
+                    ? "Copy the .vhd file and any cd/ or floppy/ folder to /media/fat/games/Z486/ on your MiSTer SD card. (\(HostTools.displayPath(packDir)))"
+                    : "\(model.targetCore.installDestinationHint) (\(HostTools.displayPath(packDir)))"
+            }()
             VStack(alignment: .leading, spacing: 8) {
                 InlineBanner(
                     icon: "checkmark.seal.fill",
                     tint: .green,
-                    title: model.isWin3xMode ? "Pack ready for MiSTer eXoWin3x / z486!" : "Pack ready for \(model.targetCore.shortLabel)!",
-                    message: model.isWin3xMode
-                        ? "Copy the .vhd file and any cd/ or floppy/ folder to /media/fat/games/Z486/ on your MiSTer SD card. (\(HostTools.displayPath(packDir)))"
-                        : "\(model.targetCore.installDestinationHint) (\(HostTools.displayPath(packDir)))"
+                    title: bannerTitle,
+                    message: bannerMsg
                 ) {
                     HStack(spacing: 8) {
-                        Button {
-                            pickMisterCopyDestination(packDir: packDir)
-                        } label: {
-                            Label(model.isCopyingToMister ? "Copying…" : "Copy to SD / Device…", systemImage: "sdcard.fill")
+                        if !isDirectSd {
+                            Button {
+                                pickMisterCopyDestination(packDir: packDir)
+                            } label: {
+                                Label(model.isCopyingToMister ? "Copying…" : "Copy to SD / Device…", systemImage: "sdcard.fill")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(model.isCopyingToMister)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(model.isCopyingToMister)
 
                         Button("Reveal in Finder") {
                             HostTools.revealInFinder(revealTarget)
@@ -1417,21 +1653,26 @@ struct ContentView: View {
                     }
                 }
 
-                if !model.detectedMisterDestinations.isEmpty {
-                    HStack(spacing: 8) {
-                        Text("Detected MiSTer SD / share:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(model.detectedMisterDestinations, id: \.self) { dest in
-                            Button {
-                                model.copyPackToMister(packDir: packDir, destinationFolder: dest)
-                            } label: {
-                                Label("Copy to \(HostTools.displayPath(dest))", systemImage: "arrow.right.doc.on.clipboard")
-                                    .font(.caption)
+                if !isDirectSd {
+                    let quickDests: [String] = model.isDirectZipMode
+                        ? model.detectedMisterSdRoots.map(\.path)
+                        : model.detectedMisterDestinations
+                    if !quickDests.isEmpty {
+                        HStack(spacing: 8) {
+                            Text("Detected MiSTer SD / share:")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            ForEach(quickDests, id: \.self) { dest in
+                                Button {
+                                    model.copyPackToMister(packDir: packDir, destinationFolder: dest)
+                                } label: {
+                                    Label("Copy to \(HostTools.displayPath(dest))", systemImage: "arrow.right.doc.on.clipboard")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .disabled(model.isCopyingToMister)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                            .disabled(model.isCopyingToMister)
                         }
                     }
                 }
